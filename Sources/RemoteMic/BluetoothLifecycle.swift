@@ -138,7 +138,7 @@ enum XiaomiVoiceRemoteNameMatcher {
             guard let scalar = rawName.unicodeScalars[index...].first else { return false }
             if CharacterSet.whitespacesAndNewlines.contains(scalar) ||
                 scalar.properties.isUppercase ||
-                scalar.properties.isTitlecase
+                scalar.properties.generalCategory == .titlecaseLetter
             {
                 return true
             }
@@ -223,7 +223,7 @@ enum ForeignVoiceRemoteProduct {
             guard let scalar = name.unicodeScalars[index...].first else { return false }
             if CharacterSet.whitespacesAndNewlines.contains(scalar) ||
                 scalar.properties.isUppercase ||
-                scalar.properties.isTitlecase
+                scalar.properties.generalCategory == .titlecaseLetter
             {
                 return true
             }
