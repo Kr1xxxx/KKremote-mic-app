@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -514,5 +515,279 @@ struct RecordingLimitAndPopoverStateTests {
             $0.contains("AUDIO DRAIN operation_id=21 source=bluetooth_voice_stop") &&
                 $0.contains("reason=deadline")
         })
+    }
+
+    @MainActor
+    @Test func hudPositionResetDuringPositioningDoesNotOverwriteOrigin() throws {
+        _ = NSApplication.shared
+        let suiteName = "RemoteMicTests.HUDResetPositioning.\(UUID().uuidString)"
+        let defaults = try #require(TestUserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.recordingLimitHUDOrigin = CGPoint(x: 120, y: 300)
+
+        let doubaoDevice = AudioDeviceInfo(
+            id: 42,
+            uid: DoubaoAudioDevicePolicy.deviceUID,
+            name: DoubaoAudioDevicePolicy.deviceName
+        )
+        let model = BridgeAppModel(
+            settings: settings,
+            initialAudioDevices: [doubaoDevice]
+        )
+        model.recordingLimitHUDController.hide(reason: "test_setup")
+        defer { model.recordingLimitHUDController.hide(reason: "test_cleanup") }
+
+        let viewModel = RemoteControlPopoverViewModel(model: model)
+        viewModel.toggleRecordingLimitHUDPosition()
+        #expect(model.recordingLimitHUDController.isPositioningModeActive)
+        #expect(viewModel.isAdjustingRecordingLimitHUDPosition)
+
+        viewModel.resetRecordingLimitHUDPosition()
+        #expect(settings.recordingLimitHUDOrigin == nil)
+        #expect(!model.recordingLimitHUDController.isPositioningModeActive)
+        #expect(!viewModel.isAdjustingRecordingLimitHUDPosition)
+        #expect(model.recordingLimitHUDController.latestPreferredOrigin == nil)
+
+        var emittedOrigins: [CGPoint] = []
+        var finishedCount = 0
+        var logs: [String] = []
+        let isolatedController = RecordingLimitHUDController(
+            languageProvider: { .simplifiedChinese },
+            logger: { logs.append($0) },
+            canPresentPanel: { NSApp != nil }
+        )
+        defer { isolatedController.hide(reason: "test_cleanup") }
+
+        isolatedController.togglePositionAdjustmentMode(
+            currentOrigin: nil,
+            onOriginChanged: { emittedOrigins.append($0) },
+            onFinished: { finishedCount += 1 }
+        )
+        #expect(isolatedController.isPositioningModeActive)
+        isolatedController.endPositionAdjustmentMode()
+        #expect(!isolatedController.isPositioningModeActive)
+        #expect(finishedCount == 1)
+        #expect(emittedOrigins.isEmpty)
+        #expect(isolatedController.latestPreferredOrigin == nil)
+
+        isolatedController.togglePositionAdjustmentMode(
+            currentOrigin: CGPoint(x: 120, y: 300),
+            onOriginChanged: { emittedOrigins.append($0) },
+            onFinished: { finishedCount += 1 }
+        )
+        #expect(isolatedController.isPositioningModeActive)
+        #expect(isolatedController.latestPreferredOrigin == CGPoint(x: 120, y: 300))
+        isolatedController.endPositionAdjustmentMode(persistOrigin: false)
+        #expect(!isolatedController.isPositioningModeActive)
+        #expect(finishedCount == 2)
+        #expect(emittedOrigins.isEmpty)
+        #expect(isolatedController.latestPreferredOrigin == nil)
+
+        settings.recordingLimitHUDOrigin = CGPoint(x: 180, y: 260)
+        model.recordingLimitHUDController.updateCountdown(
+            phase: .counting(remainingSeconds: 5, elapsedSeconds: 55),
+            preferredOrigin: settings.recordingLimitHUDOrigin
+        )
+        #expect(model.recordingLimitHUDController.latestPreferredOrigin == CGPoint(x: 180, y: 260))
+
+        viewModel.resetRecordingLimitHUDPosition()
+        #expect(settings.recordingLimitHUDOrigin == nil)
+        #expect(model.recordingLimitHUDController.latestPreferredOrigin == nil)
+        #expect(logs.contains { $0.contains("RECORDING LIMIT HUD phase=positioning_finished") })
+    }
+
+    @MainActor
+    @Test func popoverViewModelAttachDetachAndProjectionLifecycle() throws {
+        let suiteName = "RemoteMicTests.PopoverViewModelLifecycle.\(UUID().uuidString)"
+        let defaults = try #require(TestUserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.selectedAudioDeviceUID = DoubaoAudioDevicePolicy.deviceUID
+        let doubaoDevice = AudioDeviceInfo(
+            id: 42,
+            uid: DoubaoAudioDevicePolicy.deviceUID,
+            name: DoubaoAudioDevicePolicy.deviceName
+        )
+        let model = BridgeAppModel(
+            settings: settings,
+            initialAudioDevices: [doubaoDevice]
+        )
+        let viewModel = RemoteControlPopoverViewModel(model: model)
+        defer { viewModel.detach() }
+
+        #expect(!viewModel.isAttached)
+        #expect(viewModel.activeSubscriptionCount == 0)
+        #expect(viewModel.isMasterControlEnabled)
+        #expect(viewModel.isVoiceAudioRoutingEnabled)
+        #expect(viewModel.isRecordingLimitReminderEnabled)
+        #expect(viewModel.isVirtualMicReady)
+        #expect(viewModel.virtualMicBadgeState == .ready)
+        #expect(viewModel.okButtonAction == .returnKey)
+        #expect(viewModel.backButtonAction == .deleteBackward)
+        #expect(viewModel.isDPadDefault)
+        #expect(viewModel.activeDPadPreset == .arrows)
+        #expect(!settings.customMappingEnabled)
+
+        viewModel.attach()
+        #expect(viewModel.isAttached)
+        let attachedSubscriptions = viewModel.activeSubscriptionCount
+        #expect(attachedSubscriptions > 0)
+        viewModel.attach()
+        #expect(viewModel.activeSubscriptionCount == attachedSubscriptions)
+
+        viewModel.setMasterControlEnabled(false)
+        #expect(!settings.masterControlEnabled)
+        #expect(!viewModel.isMasterControlEnabled)
+        #expect(viewModel.headerConnectionState == .paused)
+
+        viewModel.setMasterControlEnabled(true)
+        #expect(settings.masterControlEnabled)
+        #expect(viewModel.isMasterControlEnabled)
+
+        viewModel.setVoiceAudioRoutingEnabled(false)
+        #expect(!settings.voiceAudioRoutingEnabled)
+        #expect(!viewModel.isVoiceAudioRoutingEnabled)
+        #expect(viewModel.virtualMicBadgeState == .paused)
+        #expect(settings.selectedAudioDeviceUID == DoubaoAudioDevicePolicy.deviceUID)
+
+        viewModel.setVoiceAudioRoutingEnabled(true)
+        #expect(settings.voiceAudioRoutingEnabled)
+        #expect(viewModel.isVoiceAudioRoutingEnabled)
+        #expect(viewModel.virtualMicBadgeState == .ready)
+
+        viewModel.setRecordingLimitReminderEnabled(false)
+        #expect(!settings.recordingLimitReminderEnabled)
+        #expect(!viewModel.isRecordingLimitReminderEnabled)
+
+        viewModel.setRecordingLimitReminderEnabled(true)
+        #expect(settings.recordingLimitReminderEnabled)
+        #expect(viewModel.isRecordingLimitReminderEnabled)
+
+        viewModel.updateButtonAction(.commandReturn, for: .ok)
+        #expect(viewModel.okButtonAction == .commandReturn)
+        #expect(settings.customMappingEnabled)
+
+        viewModel.applyDPadPreset(.scrollAndHistory)
+        #expect(viewModel.dPadUpAction == .scrollUp)
+        #expect(viewModel.dPadDownAction == .scrollDown)
+        #expect(viewModel.dPadLeftAction == .previousCommandLeft)
+        #expect(viewModel.dPadRightAction == .nextCommandRight)
+        #expect(viewModel.activeDPadPreset == .scrollAndHistory)
+        #expect(!viewModel.isDPadDefault)
+
+        viewModel.resetDPadToDefault()
+        #expect(viewModel.dPadUpAction == .arrowUp)
+        #expect(viewModel.dPadDownAction == .arrowDown)
+        #expect(viewModel.dPadLeftAction == .arrowLeft)
+        #expect(viewModel.dPadRightAction == .arrowRight)
+        #expect(viewModel.activeDPadPreset == .arrows)
+        #expect(viewModel.isDPadDefault)
+
+        viewModel.detach()
+        #expect(!viewModel.isAttached)
+        #expect(viewModel.activeSubscriptionCount == 0)
+    }
+
+    @MainActor
+    @Test func popoverControllerHeadlessContainerLifecycle() throws {
+        let suiteName = "RemoteMicTests.PopoverControllerLifecycle.\(UUID().uuidString)"
+        let defaults = try #require(TestUserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        let localization = LocalizationStore(
+            settings: settings,
+            resourceBundle: RemoteMicResourceBundle.mainOrDevelopment
+        )
+        let doubaoDevice = AudioDeviceInfo(
+            id: 42,
+            uid: DoubaoAudioDevicePolicy.deviceUID,
+            name: DoubaoAudioDevicePolicy.deviceName
+        )
+        let model = BridgeAppModel(
+            settings: settings,
+            initialAudioDevices: [doubaoDevice]
+        )
+        let actions = RemoteControlPopoverActions(
+            reconnect: {},
+            openFullSettings: {},
+            openMappingSettings: {},
+            openPermissionsSettings: {},
+            openDoubaoSetup: {},
+            refreshAudioDevices: {},
+            sendTestTone: {},
+            toggleMacMicrophone: {},
+            openOnboarding: {},
+            openLogFolder: {},
+            selectLanguage: { _ in },
+            toggleDockIcon: {},
+            quit: {}
+        )
+        var logs: [String] = []
+        let controller = RemoteControlPopoverController(
+            model: model,
+            localization: localization,
+            actions: actions,
+            canPresentUI: { false },
+            logger: { logs.append($0) }
+        )
+        defer { controller.tearDown(reason: "test_defer") }
+
+        let anchorButton = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 24, height: 22))
+        #expect(!controller.isPopoverShown)
+        #expect(!controller.isFloatingPanelShown)
+        #expect(!controller.isAnySurfaceVisible)
+        #expect(!controller.viewModel.isAttached)
+        #expect(controller.viewModel.activeSubscriptionCount == 0)
+
+        controller.showPopover(relativeTo: anchorButton, reason: "test_show")
+        #expect(controller.isPopoverShown)
+        #expect(!controller.isFloatingPanelShown)
+        #expect(controller.isAnySurfaceVisible)
+        #expect(!controller.viewModel.isDetached)
+        #expect(controller.viewModel.isAttached)
+        #expect(controller.viewModel.activeSubscriptionCount > 0)
+
+        controller.detachToFloatingPanel(reason: "test_detach")
+        #expect(!controller.isPopoverShown)
+        #expect(controller.isFloatingPanelShown)
+        #expect(controller.isAnySurfaceVisible)
+        #expect(controller.viewModel.isDetached)
+        #expect(controller.viewModel.isAttached)
+
+        controller.dockBackToPopover(reason: "test_dock")
+        #expect(controller.isPopoverShown)
+        #expect(!controller.isFloatingPanelShown)
+        #expect(controller.isAnySurfaceVisible)
+        #expect(!controller.viewModel.isDetached)
+        #expect(controller.viewModel.isAttached)
+
+        controller.clearAnchorButton()
+        controller.detachToFloatingPanel(reason: "test_detach_no_anchor")
+        #expect(controller.isFloatingPanelShown)
+        #expect(controller.viewModel.isDetached)
+
+        controller.dockBackToPopover(reason: "test_dock_no_anchor")
+        #expect(!controller.isPopoverShown)
+        #expect(!controller.isFloatingPanelShown)
+        #expect(!controller.isAnySurfaceVisible)
+        #expect(!controller.viewModel.isDetached)
+        #expect(!controller.viewModel.isAttached)
+        #expect(controller.viewModel.activeSubscriptionCount == 0)
+
+        controller.showPopover(relativeTo: anchorButton, reason: "test_reopen")
+        #expect(controller.isPopoverShown)
+        #expect(controller.viewModel.isAttached)
+
+        controller.tearDown(reason: "test_teardown")
+        #expect(!controller.isPopoverShown)
+        #expect(!controller.isFloatingPanelShown)
+        #expect(!controller.isAnySurfaceVisible)
+        #expect(!controller.viewModel.isAttached)
+        #expect(controller.viewModel.activeSubscriptionCount == 0)
+        #expect(logs.contains { $0.contains("UI POPOVER phase=teardown reason=test_teardown") })
     }
 }

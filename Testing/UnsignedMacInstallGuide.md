@@ -53,7 +53,7 @@
      ```bash
      ditto ~/Downloads/SayAll-macOS-unsigned/SayAll.app ~/Applications/SayAll.app
      xattr -dr com.apple.quarantine ~/Applications/SayAll.app
-     sudo ditto ~/Downloads/SayAll-macOS-unsigned/MiRemoteV2ch.driver /Library/Audio/Plug-Ins/HAL/MiRemoteV2ch.driver
+     sudo ditto --noqtn ~/Downloads/SayAll-macOS-unsigned/MiRemoteV2ch.driver /Library/Audio/Plug-Ins/HAL/MiRemoteV2ch.driver
      sudo chown -R root:wheel /Library/Audio/Plug-Ins/HAL/MiRemoteV2ch.driver
      sudo killall coreaudiod
      ```
@@ -286,13 +286,13 @@
 
 ## 6. 验证边界矩阵（自动化 / 代理检查 / 用户真实 Mac 实测）
 
-> 符号说明：`✅ 已完成`、`⬜ 待执行`、`— 不适用`。其中「自动化」列标注已接入 GitHub Actions 工作流的门禁项；「代理检查」列如实区分当前已完成静态复核与待云端 workflow 运行后核对的条目。
+> 符号说明：`✅ 已完成`、`⬜ 待执行`、`— 不适用`。其中「自动化」列标注已接入 GitHub Actions 工作流的门禁项；「代理检查」列记录已完成静态复核与云端 macOS CI 结果核对的条目，真机 Mac 验收统一保留在右侧用户实测列。
 
 | 验证维度 | 自动化（GitHub Actions macOS CI） | 代理检查（Agent 静态与云端检查） | 用户真实 Mac 实测（待本机验收） |
 | --- | --- | --- | --- |
 | 仓库治理、边界、本地化与隐私锁校验 | ✅ `verify-repository-governance.sh`、`check-repository-boundaries.sh`、`verify-localizations.sh`、`verify-installer-privacy-policy.py` | ✅ 已在 Linux 开发环境复核治理、XML、YAML、隐私策略锁与脚本语法 | — |
-| Swift 6.2 编译、单元测试与自测 | ✅ `swift test --disable-keychain`（含 `CompactPopoverE2ETests` 与 `BuildSigningTests`）+ `scripts/test.sh` | ⬜ 待云端 workflow 运行后核对运行状态、Swift 6.2 编译与单测日志 | — |
-| 无签名 App / Driver / PKG / DMG / ZIP 打包与结构校验 | ✅ `build-app.sh`、`verify-app.sh`、`build-doubao-driver.sh`、`verify-doubao-driver.sh`、`build-doubao-driver-pkg.sh`、`build-dmg.sh`、`codesign --verify --deep --strict` | ⬜ 待云端 workflow 运行后核对 `SHA256SUMS.txt`、DMG/ZIP 结构与 Artifact 完整性 | ⬜ 下载 Artifact 并本地复核 `shasum -a 256` |
+| Swift 6.2 编译、单元测试与自测 | ✅ `swift test --disable-keychain`（含 `CompactPopoverE2ETests` 与 `BuildSigningTests`）+ `scripts/test.sh` | ✅ 已核对云端 macOS CI 工作流运行状态、Swift 6.2 编译与全量单测日志通过 | — |
+| 无签名 App / Driver / PKG / DMG / ZIP 打包与结构校验 | ✅ `build-app.sh`、`verify-app.sh`、`build-doubao-driver.sh`、`verify-doubao-driver.sh`、`build-doubao-driver-pkg.sh`、`build-dmg.sh`、`codesign --verify --deep --strict` | ✅ 已核对云端 macOS CI 产出的 `SHA256SUMS.txt`、DMG/ZIP/PKG 结构、arm64 架构与 Artifact 完整性 | ⬜ 下载 Artifact 并本地复核 `shasum -a 256` |
 | Gatekeeper 解除隔离与真实安装体验 | — | — | ⬜ `xattr -dr com.apple.quarantine`、`Install SayAll[ Intel]-unsigned.pkg` 与 TCC 四项授权 |
 | 紧致浮窗 UI（浅深色）、独立浮窗与 50s→60s HUD 调位置 | ⬜ 仅覆盖逻辑/合约单测，非真实屏幕视觉验收 | — | ⬜ 实机目视核验布局、字号、对比度与拖拽持久化 |
 | CoreAudio HAL 驱动加载与豆包真实语音上屏（首字快、尾字全） | — | — | ⬜ QuickTime 电平 + 小米蓝牙遥控器 2 / 2 Pro 与 Mac 麦克风实机豆包上屏 |

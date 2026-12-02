@@ -228,11 +228,12 @@ final class RecordingLimitHUDController {
     private var panelWindowDelegate: PanelWindowDelegate?
     private var displayMode: DisplayMode = .hidden
     private var latestCountdownPhase: RecordingLimitCountdownPhase = .hidden
-    private var latestPreferredOrigin: CGPoint?
+    private(set) var latestPreferredOrigin: CGPoint?
     private var positioningOriginChanged: ((CGPoint) -> Void)?
     private var positioningFinished: (() -> Void)?
     private var lastEmittedIntegerOrigin: (Int, Int)?
     private var isUpdatingFrameProgrammatically = false
+    private var didDragDuringPositioning = false
 
     private(set) var isPositioningModeActive: Bool = false
 
@@ -284,6 +285,7 @@ final class RecordingLimitHUDController {
 
         let sanitizedOrigin = Self.sanitizedOrigin(currentOrigin)
         isPositioningModeActive = true
+        didDragDuringPositioning = false
         positioningOriginChanged = onOriginChanged
         positioningFinished = onFinished
         latestPreferredOrigin = sanitizedOrigin
@@ -299,28 +301,39 @@ final class RecordingLimitHUDController {
     }
 
     func endPositionAdjustmentMode() {
+        endPositionAdjustmentMode(persistOrigin: true)
+    }
+
+    func endPositionAdjustmentMode(persistOrigin: Bool) {
         guard isPositioningModeActive else { return }
 
-        var finalOrigin = Self.sanitizedOrigin(latestPreferredOrigin)
-        if let panel {
-            let currentOrigin = panel.frame.origin
-            let clamped = clampedOriginForCurrentScreens(
-                proposed: currentOrigin,
-                panelSize: panel.frame.size
-            )
-            if let validClamped = Self.sanitizedOrigin(clamped) {
-                if abs(validClamped.x - currentOrigin.x) > 0.5 || abs(validClamped.y - currentOrigin.y) > 0.5 {
-                    isUpdatingFrameProgrammatically = true
-                    panel.setFrameOrigin(validClamped)
-                    isUpdatingFrameProgrammatically = false
+        var finalOrigin: CGPoint?
+        if persistOrigin {
+            finalOrigin = Self.sanitizedOrigin(latestPreferredOrigin)
+            if didDragDuringPositioning, let panel {
+                let currentOrigin = panel.frame.origin
+                let clamped = clampedOriginForCurrentScreens(
+                    proposed: currentOrigin,
+                    panelSize: panel.frame.size
+                )
+                if let validClamped = Self.sanitizedOrigin(clamped) {
+                    if abs(validClamped.x - currentOrigin.x) > 0.5 || abs(validClamped.y - currentOrigin.y) > 0.5 {
+                        isUpdatingFrameProgrammatically = true
+                        panel.setFrameOrigin(validClamped)
+                        isUpdatingFrameProgrammatically = false
+                    }
+                    finalOrigin = validClamped
+                    latestPreferredOrigin = validClamped
+                    emitOriginIfChanged(validClamped)
                 }
-                finalOrigin = validClamped
-                latestPreferredOrigin = validClamped
-                emitOriginIfChanged(validClamped)
             }
+        } else {
+            latestPreferredOrigin = nil
+            finalOrigin = nil
         }
 
         isPositioningModeActive = false
+        didDragDuringPositioning = false
         let finishHandler = positioningFinished
         positioningOriginChanged = nil
         positioningFinished = nil
@@ -358,6 +371,7 @@ final class RecordingLimitHUDController {
     func hide(reason: String = "stopped") {
         if isPositioningModeActive {
             isPositioningModeActive = false
+            didDragDuringPositioning = false
             let finishHandler = positioningFinished
             positioningOriginChanged = nil
             positioningFinished = nil
@@ -498,6 +512,8 @@ final class RecordingLimitHUDController {
               !isUpdatingFrameProgrammatically,
               let panel
         else { return }
+
+        didDragDuringPositioning = true
 
         // Allow AppKit's live WindowServer drag to move freely across monitor seams;
         // persist the clamped target origin without mutating panel.frame.origin mid-drag,

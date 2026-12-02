@@ -110,7 +110,6 @@ final class RemoteControlPopoverViewModel: ObservableObject {
     @Published private(set) var virtualMicBadgeState: PopoverVirtualMicBadgeState = .missing
     @Published private(set) var sampleRateLabel: String = CoreAudioDeviceCatalog.unavailableSampleRateLabel
     @Published private(set) var lastButtonLiveEvent: RemoteButtonLiveEvent? = nil
-    @Published private(set) var recordingLimitCountdownPhase: RecordingLimitCountdownPhase = .hidden
 
     // Voice & Doubao Controls
     @Published private(set) var isVoiceAudioRoutingEnabled: Bool = true
@@ -130,7 +129,6 @@ final class RemoteControlPopoverViewModel: ObservableObject {
     @Published private(set) var isMacMicrophoneEnabled: Bool = false
     @Published private(set) var macMicrophoneState: MacMicrophoneSessionState = .idle
     @Published private(set) var macMicrophoneSelectedDeviceIsReady: Bool = false
-    @Published private(set) var isPlayingTestTone: Bool = false
     @Published private(set) var canSendTestTone: Bool = false
     @Published private(set) var showDockIcon: Bool = true
     @Published private(set) var remoteProfiles: [RemoteDeviceProfile] = []
@@ -223,7 +221,6 @@ final class RemoteControlPopoverViewModel: ObservableObject {
             model.recordingLimitHUDController.endPositionAdjustmentMode()
         }
         setIfChanged(\.isRecordingLimitReminderEnabled, to: settings.recordingLimitReminderEnabled)
-        setIfChanged(\.recordingLimitCountdownPhase, to: model.recordingLimitCountdownPhase)
         setIfChanged(
             \.isAdjustingRecordingLimitHUDPosition,
             to: model.recordingLimitHUDController.isPositioningModeActive
@@ -254,8 +251,13 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         settings.resetRecordingLimitHUDOrigin()
         let controller = model.recordingLimitHUDController
         if controller.isPositioningModeActive {
-            controller.endPositionAdjustmentMode()
+            controller.endPositionAdjustmentMode(persistOrigin: false)
             setIfChanged(\.isAdjustingRecordingLimitHUDPosition, to: false)
+        } else {
+            controller.updateCountdown(
+                phase: model.recordingLimitCountdownPhase,
+                preferredOrigin: nil
+            )
         }
     }
 
@@ -421,17 +423,6 @@ final class RemoteControlPopoverViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        model.$recordingLimitCountdownPhase
-            .dropFirst()
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] phase in
-                MainActor.assumeIsolated {
-                    self?.setIfChanged(\.recordingLimitCountdownPhase, to: phase)
-                }
-            }
-            .store(in: &cancellables)
-
         Publishers.MergeMany([
             settings.$voiceKeyMode.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             settings.$recordingLimitReminderEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
@@ -483,7 +474,6 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         syncButtonBindings()
         syncMacMicrophone()
         setIfChanged(\.lastButtonLiveEvent, to: model.lastButtonLiveEvent)
-        setIfChanged(\.recordingLimitCountdownPhase, to: model.recordingLimitCountdownPhase)
         setIfChanged(
             \.isAdjustingRecordingLimitHUDPosition,
             to: model.recordingLimitHUDController.isPositioningModeActive
@@ -551,7 +541,6 @@ final class RemoteControlPopoverViewModel: ObservableObject {
     private func syncAudioAndVoice() {
         setIfChanged(\.isStreaming, to: model.isStreaming)
         setIfChanged(\.isVoiceAudioRoutingEnabled, to: settings.voiceAudioRoutingEnabled)
-        setIfChanged(\.isPlayingTestTone, to: model.isPlayingTestTone)
         setIfChanged(\.canSendTestTone, to: model.canSendTestTone)
 
         let selectedDevice = model.audioDevices.first { $0.uid == settings.selectedAudioDeviceUID }

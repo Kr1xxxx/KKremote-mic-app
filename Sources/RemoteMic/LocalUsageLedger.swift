@@ -89,7 +89,6 @@ final class LocalUsageLedger: @unchecked Sendable {
     private let notificationCenter: NotificationCenter
     private let lock = NSLock()
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
     private var _archive: LocalUsageArchive?
     private var sessionStart: Date?
     private var sessionSamples: UInt64 = 0
@@ -130,7 +129,7 @@ final class LocalUsageLedger: @unchecked Sendable {
             longest_voice_ms: Self.milliseconds(longestVoice)
         )
         if let data = defaults.data(forKey: Self.storageKey) {
-            guard var stored = try? decoder.decode(LocalUsageArchive.self, from: data),
+            guard var stored = try? JSONDecoder().decode(LocalUsageArchive.self, from: data),
                   stored.schema_version == 1 else { return }
             // An interrupted session or an older app can leave an unmeasured interval.
             let hasLegacyGap = baseline.button_count > stored.lifetime.button_count ||
