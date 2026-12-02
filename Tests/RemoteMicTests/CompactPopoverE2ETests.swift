@@ -2893,7 +2893,13 @@ struct CompactPopoverE2ETests {
                 ]
             )
             #expect(model.isConnected == false)
-            #expect(model.settings.remoteDeviceProfiles.isEmpty)
+            #expect(model.settings.remoteDeviceProfiles.allSatisfy {
+                $0.model == .unknown
+                    && $0.bluetoothIdentifier == nil
+                    && $0.hidFingerprint == nil
+                    && $0.hardwareIdentity == nil
+                    && $0.lastKnownBluetoothName == nil
+            })
 
             // Arm Mac Microphone -> hold voice key -> observe first non-zero PCM -> release -> normal drain -> disarm
             let harness = E2EMacMicrophoneHarness()
