@@ -165,7 +165,7 @@ jobs:
           SKIP_SWIFT_PACKAGE_BUILD=1 ./scripts/test.sh
 
       - name: Build and verify ad-hoc public SayAll.app
-        shell: zsh
+        shell: /bin/zsh -eo pipefail {0}
         run: |
           set -euo pipefail
           ROOT="$PWD"
@@ -182,7 +182,7 @@ jobs:
           test "$(plutil -extract SayAllPrivateArtifactsIncluded raw -o - "$OUTPUT_DIR/SayAll.app/Contents/Info.plist")" = false
 
       - name: Build and verify ad-hoc Doubao USB virtual mic driver
-        shell: zsh
+        shell: /bin/zsh -eo pipefail {0}
         run: |
           set -euo pipefail
           ROOT="$PWD"
@@ -197,7 +197,7 @@ jobs:
             ./scripts/verify-doubao-driver.sh "$OUTPUT_DIR/legacy/MiRemoteV2ch.driver" legacy
 
       - name: Package unsigned public installer PKG, DMG, ZIP, and checksums
-        shell: zsh
+        shell: /bin/zsh -eo pipefail {0}
         run: |
           set -euo pipefail
           ROOT="$PWD"
