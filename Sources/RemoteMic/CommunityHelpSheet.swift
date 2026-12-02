@@ -158,7 +158,7 @@ struct CommunityHelpSheet: View {
         ) else {
             return nil
         }
-        return NSImage(contentsOf: url)
+        return ImageResourceCache.image(at: url)
     }
 }
 

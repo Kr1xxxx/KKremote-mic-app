@@ -1,4 +1,5 @@
 import Combine
+import CoreGraphics
 import Foundation
 
 /// What an import refused to adopt. An exported configuration file is the app's only trust
@@ -72,6 +73,9 @@ private struct PersonalizedConfiguration: Codable {
     let continuousRecordingPowerBindingBackup: ConfiguredButtonAction?
     /// 唯一的用户音量（百分比）。早期配置没有这个字段，导入时回退到 `gainDB`。
     let outputVolumePercent: Double?
+    let masterControlEnabled: Bool?
+    let voiceAudioRoutingEnabled: Bool?
+    let recordingLimitReminderEnabled: Bool?
 }
 
 enum UsageStatisticsPeriod: String, CaseIterable, Identifiable {
@@ -384,6 +388,11 @@ final class AppSettings: ObservableObject {
         static let firstUseEvents = "onboarding.diagnostics.events"
         static let firstUseStepStartedAt = "onboarding.diagnostics.stepStartedAt"
         static let firstUseLastSignature = "onboarding.diagnostics.lastSignature"
+        static let masterControlEnabled = "masterControlEnabled"
+        static let voiceAudioRoutingEnabled = "voiceAudioRoutingEnabled"
+        static let recordingLimitReminderEnabled = "recordingLimitReminderEnabled"
+        static let recordingLimitHUDOriginX = "recordingLimitHUDOriginX"
+        static let recordingLimitHUDOriginY = "recordingLimitHUDOriginY"
     }
 
     static let agentConfigurationPendingKey = Keys.onboardingAgentConfigurationPending
@@ -899,6 +908,70 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    @Published var masterControlEnabled: Bool {
+        didSet {
+            defaults.set(masterControlEnabled, forKey: Keys.masterControlEnabled)
+        }
+    }
+
+    @Published var voiceAudioRoutingEnabled: Bool {
+        didSet {
+            defaults.set(voiceAudioRoutingEnabled, forKey: Keys.voiceAudioRoutingEnabled)
+        }
+    }
+
+    @Published var recordingLimitReminderEnabled: Bool {
+        didSet {
+            defaults.set(
+                recordingLimitReminderEnabled,
+                forKey: Keys.recordingLimitReminderEnabled
+            )
+        }
+    }
+
+    @Published var recordingLimitHUDOriginX: Double? {
+        didSet {
+            if let value = recordingLimitHUDOriginX, value.isFinite {
+                defaults.set(value, forKey: Keys.recordingLimitHUDOriginX)
+            } else {
+                defaults.removeObject(forKey: Keys.recordingLimitHUDOriginX)
+            }
+        }
+    }
+
+    @Published var recordingLimitHUDOriginY: Double? {
+        didSet {
+            if let value = recordingLimitHUDOriginY, value.isFinite {
+                defaults.set(value, forKey: Keys.recordingLimitHUDOriginY)
+            } else {
+                defaults.removeObject(forKey: Keys.recordingLimitHUDOriginY)
+            }
+        }
+    }
+
+    var recordingLimitHUDOrigin: CGPoint? {
+        get {
+            guard let x = recordingLimitHUDOriginX,
+                  let y = recordingLimitHUDOriginY,
+                  x.isFinite, y.isFinite
+            else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        set {
+            if let point = newValue, point.x.isFinite, point.y.isFinite {
+                recordingLimitHUDOriginX = Double(point.x)
+                recordingLimitHUDOriginY = Double(point.y)
+            } else {
+                recordingLimitHUDOriginX = nil
+                recordingLimitHUDOriginY = nil
+            }
+        }
+    }
+
+    func resetRecordingLimitHUDOrigin() {
+        recordingLimitHUDOrigin = nil
+    }
+
     private var continuousRecordingPowerBindingBackup: ConfiguredButtonAction? {
         didSet { saveContinuousRecordingPowerBindingBackup() }
     }
@@ -1286,6 +1359,23 @@ final class AppSettings: ObservableObject {
         localOriginalAudioRecordingEnabled = defaults.bool(
             forKey: Keys.localOriginalAudioRecordingEnabled
         )
+        masterControlEnabled = defaults.object(forKey: Keys.masterControlEnabled) == nil
+            ? true
+            : defaults.bool(forKey: Keys.masterControlEnabled)
+        voiceAudioRoutingEnabled = defaults.object(forKey: Keys.voiceAudioRoutingEnabled) == nil
+            ? true
+            : defaults.bool(forKey: Keys.voiceAudioRoutingEnabled)
+        recordingLimitReminderEnabled = defaults.object(
+            forKey: Keys.recordingLimitReminderEnabled
+        ) == nil
+            ? true
+            : defaults.bool(forKey: Keys.recordingLimitReminderEnabled)
+        recordingLimitHUDOriginX = (defaults.object(forKey: Keys.recordingLimitHUDOriginX) as? NSNumber)
+            .map(\.doubleValue)
+            .flatMap { $0.isFinite ? $0 : nil }
+        recordingLimitHUDOriginY = (defaults.object(forKey: Keys.recordingLimitHUDOriginY) as? NSNumber)
+            .map(\.doubleValue)
+            .flatMap { $0.isFinite ? $0 : nil }
         continuousRecordingPowerBindingBackup = Self.decodeSetting(
             ConfiguredButtonAction.self,
             forKey: Keys.continuousRecordingPowerBindingBackup,
@@ -3432,7 +3522,10 @@ final class AppSettings: ObservableObject {
             voiceFnTapModeEnabled: voiceFnTapModeEnabled,
             voiceKeyMode: voiceKeyMode,
             continuousRecordingPowerBindingBackup: continuousRecordingPowerBindingBackup,
-            outputVolumePercent: outputVolumePercent
+            outputVolumePercent: outputVolumePercent,
+            masterControlEnabled: masterControlEnabled,
+            voiceAudioRoutingEnabled: voiceAudioRoutingEnabled,
+            recordingLimitReminderEnabled: recordingLimitReminderEnabled
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -3671,6 +3764,9 @@ final class AppSettings: ObservableObject {
         if let value = c.mouseCursorIndicatorEnabled { mouseCursorIndicatorEnabled = value }
         if let value = c.openMainWindowAtLaunch { openMainWindowAtLaunch = value }
         if let value = c.checksForPreReleaseUpdates { checksForPreReleaseUpdates = value }
+        if let value = c.masterControlEnabled { masterControlEnabled = value }
+        if let value = c.voiceAudioRoutingEnabled { voiceAudioRoutingEnabled = value }
+        if let value = c.recordingLimitReminderEnabled { recordingLimitReminderEnabled = value }
         voiceKeyMode = c.voiceKeyMode ?? .function
         voiceFnTapModeEnabled = c.voiceFnTapModeEnabled ?? false
         applyContinuousRecordingExperimentState(enabled: c.experimentalContinuousRecordingEnabled ?? false,
@@ -3906,6 +4002,15 @@ final class AppSettings: ObservableObject {
         }
         if let checksForPreReleaseUpdates = configuration.checksForPreReleaseUpdates {
             self.checksForPreReleaseUpdates = checksForPreReleaseUpdates
+        }
+        if let masterControlEnabled = configuration.masterControlEnabled {
+            self.masterControlEnabled = masterControlEnabled
+        }
+        if let voiceAudioRoutingEnabled = configuration.voiceAudioRoutingEnabled {
+            self.voiceAudioRoutingEnabled = voiceAudioRoutingEnabled
+        }
+        if let recordingLimitReminderEnabled = configuration.recordingLimitReminderEnabled {
+            self.recordingLimitReminderEnabled = recordingLimitReminderEnabled
         }
         voiceKeyMode = importedVoiceKeyConfiguration.mode
         voiceFnTapModeEnabled = importedVoiceKeyConfiguration.fnTapModeEnabled && voiceKeyMode == .function

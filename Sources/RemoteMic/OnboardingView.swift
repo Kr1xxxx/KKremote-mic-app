@@ -13,6 +13,76 @@ import SayAllSiriRemote
 import SayAllChromecast
 #endif
 
+enum OnboardingRuntimeRefreshPolicy {
+    static func shouldPollRuntime(
+        step: OnboardingStep,
+        source: OnboardingControlSource
+    ) -> Bool {
+        if step == .voiceTool || step == .voiceTest {
+            return true
+        }
+        return OnboardingSecureInputPolicy.shouldMonitor(step: step, source: source)
+    }
+}
+
+private final class OnboardingPermissionTimerHolder: ObservableObject {
+    let publisher = Timer.publish(
+        every: OnboardingPermissionRefreshPolicy.permissionRefreshIntervalSeconds,
+        on: .main,
+        in: .common
+    ).autoconnect()
+}
+
+private final class OnboardingRuntimeTimerHolder: ObservableObject {
+    // 权限轮询降频不改变运行状态检查的响应周期。
+    private let runtimeRefreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var publisher: Publishers.Autoconnect<Timer.TimerPublisher> {
+        runtimeRefreshTimer
+    }
+}
+
+private struct OnboardingPermissionTimerView: View {
+    @StateObject private var timerHolder = OnboardingPermissionTimerHolder()
+    let checkShouldRefreshPermissionStates: () -> Bool
+    let onTick: () -> Void
+
+    private var permissionRefreshTimer: Publishers.Autoconnect<Timer.TimerPublisher> {
+        timerHolder.publisher
+    }
+
+    private var shouldRefreshPermissionStates: Bool {
+        checkShouldRefreshPermissionStates()
+    }
+
+    var body: some View {
+        Color.clear
+            .onReceive(permissionRefreshTimer) { _ in
+                // 权限查询要同步访问 tccd；App 在后台时没有任何用户可见收益，
+                // 用户从系统设置改完权限回到前台时 didBecomeActive 会立即刷新一次。
+                if shouldRefreshPermissionStates {
+                    onTick()
+                }
+            }
+    }
+}
+
+private struct OnboardingRuntimeTimerView: View {
+    @StateObject private var timerHolder = OnboardingRuntimeTimerHolder()
+    let onTick: () -> Void
+
+    private var runtimeRefreshTimer: Publishers.Autoconnect<Timer.TimerPublisher> {
+        timerHolder.publisher
+    }
+
+    var body: some View {
+        Color.clear
+            .onReceive(runtimeRefreshTimer) { _ in
+                onTick()
+            }
+    }
+}
+
 private struct OnboardingInputMethodGuideStep: Identifiable {
     struct ScreenshotItem: Identifiable {
         let id: String
@@ -166,15 +236,7 @@ struct OnboardingView: View {
     /// 「我已安装 iPhone App」勾选项。和 `selectedInputMethodGuideStep` 一样只在本次向导内有效，
     /// 不写进 `AppSettings`：它确认的是「这台 iPhone 上装过 App」，重进向导时重新确认更安全。
     @State private var didConfirmPhoneAppInstalled = false
-
-    // 权限轮询降频不改变运行状态检查的响应周期。
-    private let runtimeRefreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-    private let permissionRefreshTimer = Timer.publish(
-        every: OnboardingPermissionRefreshPolicy.permissionRefreshIntervalSeconds,
-        on: .main,
-        in: .common
-    ).autoconnect()
+    @State private var isOnboardingVisible = false
 
     init(
         model: BridgeAppModel,
@@ -282,9 +344,19 @@ struct OnboardingView: View {
             }
     }
 
+    private var shouldRunRuntimeRefreshTimer: Bool {
+        guard isOnboardingVisible else { return false }
+        return OnboardingRuntimeRefreshPolicy.shouldPollRuntime(
+            step: settings.onboardingStep,
+            source: settings.onboardingControlSource
+        )
+    }
+
     private var onboardingLifecycleEvents: some View {
         onboardingStyledLayout
+            .background(onboardingTimerHost)
             .onAppear {
+                isOnboardingVisible = true
                 settings.beginOnboardingSiriRemoteTrial()
                 AppLogger.shared.write(
                     "ONBOARDING SIRI_REMOTE phase=availability " +
@@ -298,28 +370,37 @@ struct OnboardingView: View {
                 refreshSecureInputState()
             }
             .onDisappear {
+                isOnboardingVisible = false
                 model.endOnboardingAudioPreparation(reason: "onboarding_view_disappeared")
             }
             .onChange(of: model.audioDevices.map(\.uid)) { _ in
                 guard settings.onboardingStep == .audio, audioOutputSelected else { return }
                 model.prepareOnboardingAudioOutput(reason: "onboarding_audio_devices_refreshed")
             }
-            .onReceive(permissionRefreshTimer) { _ in
-                // 权限查询要同步访问 tccd；App 在后台时没有任何用户可见收益，
-                // 用户从系统设置改完权限回到前台时 didBecomeActive 会立即刷新一次。
-                if shouldRefreshPermissionStates {
-                    refreshPermissionStates()
+    }
+
+    private var onboardingTimerHost: some View {
+        ZStack {
+            if isOnboardingVisible {
+                OnboardingPermissionTimerView(
+                    checkShouldRefreshPermissionStates: { shouldRefreshPermissionStates },
+                    onTick: { refreshPermissionStates() }
+                )
+            }
+            if shouldRunRuntimeRefreshTimer {
+                OnboardingRuntimeTimerView {
+                    refreshSecureInputState()
+                    if settings.onboardingStep == .voiceTool {
+                        refreshSystemFunctionKeyUsage()
+                    }
+                    if settings.onboardingStep == .voiceTest {
+                        refreshSelectedVoiceToolRuntimeState()
+                    }
                 }
             }
-            .onReceive(runtimeRefreshTimer) { _ in
-                refreshSecureInputState()
-                if settings.onboardingStep == .voiceTool {
-                    refreshSystemFunctionKeyUsage()
-                }
-                if settings.onboardingStep == .voiceTest {
-                    refreshSelectedVoiceToolRuntimeState()
-                }
-            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var onboardingNotificationEvents: some View {
@@ -4024,7 +4105,7 @@ struct OnboardingView: View {
         ) else {
             return nil
         }
-        return NSImage(contentsOf: url)
+        return ImageResourceCache.image(at: url)
     }
 
     private func voiceToolIcon(_ tool: OnboardingVoiceTool) -> String {
@@ -4207,7 +4288,7 @@ struct OnboardingView: View {
         ) else {
             return nil
         }
-        return NSImage(contentsOf: url)
+        return ImageResourceCache.image(at: url)
     }
 
     /// 官方 App Store 下载二维码（随仓库交付，不在运行时生成）。
@@ -4220,7 +4301,7 @@ struct OnboardingView: View {
         ) else {
             return nil
         }
-        return NSImage(contentsOf: url)
+        return ImageResourceCache.image(at: url)
     }
 
     /// Apple 官方 App Store 徽章：浅色外观用 black 变体，深色外观用 white 变体。
@@ -4233,7 +4314,7 @@ struct OnboardingView: View {
         ) else {
             return nil
         }
-        return NSImage(contentsOf: url)
+        return ImageResourceCache.image(at: url)
     }
 
     /// 与 `AppLinks.iOSAppStore(for:)` 同一判定规则。
@@ -4665,6 +4746,7 @@ struct OnboardingView: View {
             lastLoggedSecureInputState = nil
             break
         }
+        refreshSecureInputState()
         settings.recordFirstUseEvent(.entered, step: step)
         lastRecordedFailure = nil
         DispatchQueue.main.async {

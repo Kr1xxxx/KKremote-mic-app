@@ -9,13 +9,16 @@ APP_DIR="$OUTPUT_DIR/$DISPLAY_NAME.app"
 PLIST="$ROOT/Resources/Info.plist"
 VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$PLIST")"
 BUILD="$(plutil -extract CFBundleVersion raw -o - "$PLIST")"
-DMG_BASENAME="SayAll-$VERSION-$BUILD$RELEASE_ASSET_SUFFIX.dmg"
+DMG_FILENAME_SUFFIX="${DMG_FILENAME_SUFFIX:-}"
+DMG_BASENAME="SayAll-$VERSION-$BUILD$RELEASE_ASSET_SUFFIX$DMG_FILENAME_SUFFIX.dmg"
 DMG="$OUTPUT_DIR/$DMG_BASENAME"
 INSTALL_PACKAGE="$RELEASE_INSTALL_PACKAGE_NAME"
 UNINSTALL_PACKAGE="$RELEASE_UNINSTALL_PACKAGE_NAME"
 BUILD_COMPONENTS="${BUILD_COMPONENTS:-1}"
 SIGNING_IDENTITY="${CODE_SIGN_IDENTITY:--}"
 REQUIRE_DEVELOPER_ID_SIGNING="${REQUIRE_DEVELOPER_ID_SIGNING:-0}"
+REQUIRE_NOTARIZATION="${REQUIRE_NOTARIZATION:-0}"
+SAYALL_PRIVATE_PLATFORM_MODE="${SAYALL_PRIVATE_PLATFORM_MODE:-}"
 RELEASE_STAGE_TIMEOUTS="${RELEASE_STAGE_TIMEOUTS:-0}"
 RELEASE_DMG_BUILD_TIMEOUT_SECONDS="${RELEASE_DMG_BUILD_TIMEOUT_SECONDS:-90}"
 RELEASE_CODESIGN_TIMEOUT_SECONDS="${RELEASE_CODESIGN_TIMEOUT_SECONDS:-45}"
@@ -25,10 +28,26 @@ case "$BUILD_COMPONENTS" in
   0|1) ;;
   *) print -u2 "BUILD_COMPONENTS must be 0 or 1"; exit 1 ;;
 esac
+case "$SAYALL_PRIVATE_PLATFORM_MODE" in
+  ""|auto|public|required) ;;
+  *) print -u2 "SAYALL_PRIVATE_PLATFORM_MODE must be auto, public, or required"; exit 1 ;;
+esac
+if [[ -n "$SAYALL_PRIVATE_PLATFORM_MODE" ]]; then
+  export SAYALL_PRIVATE_PLATFORM_MODE
+fi
 case "$REQUIRE_DEVELOPER_ID_SIGNING" in
   0|1) ;;
   *) print -u2 "REQUIRE_DEVELOPER_ID_SIGNING must be 0 or 1"; exit 1 ;;
 esac
+case "$REQUIRE_NOTARIZATION" in
+  0|1) ;;
+  *) print -u2 "REQUIRE_NOTARIZATION must be 0 or 1"; exit 1 ;;
+esac
+if [[ "$SAYALL_PRIVATE_PLATFORM_MODE" == "public" && \
+      ( "$REQUIRE_DEVELOPER_ID_SIGNING" == "1" || "$REQUIRE_NOTARIZATION" == "1" ) ]]; then
+  print -u2 "Developer ID signed or notarized releases require Siri Remote helper and cannot use SAYALL_PRIVATE_PLATFORM_MODE=public"
+  exit 1
+fi
 case "$RELEASE_STAGE_TIMEOUTS" in
   0|1) ;;
   *) print -u2 "RELEASE_STAGE_TIMEOUTS must be 0 or 1"; exit 1 ;;
@@ -61,12 +80,18 @@ cleanup() {
   local user_home trash_directory trash_destination
   case "$WORK_DIR" in
     "$OUTPUT_DIR/.package-work."*)
-      user_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
-      trash_directory="$user_home/.Trash"
-      trash_destination="$trash_directory/${WORK_DIR:t}.dmg-build.$(date -u +%Y%m%dT%H%M%SZ).$$"
-      if [[ -d "$trash_directory" && ! -e "$trash_destination" ]] && \
-          /bin/mv -n -- "$WORK_DIR" "$trash_destination"; then
-        print "DMG WORKSPACE MOVED TO TRASH: $trash_destination"
+      user_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+      if [[ "$user_home" == /* && "$user_home" != "/" && \
+            "$user_home" != *'/../'* && "$user_home" != *'/..' ]]; then
+        trash_directory="$user_home/.Trash"
+        trash_destination="$trash_directory/${WORK_DIR:t}.dmg-build.$(date -u +%Y%m%dT%H%M%SZ).$$"
+        /bin/mkdir -p -- "$trash_directory" 2>/dev/null || true
+        if [[ -d "$trash_directory" && ! -e "$trash_destination" ]] && \
+            /bin/mv -n -- "$WORK_DIR" "$trash_destination"; then
+          print "DMG WORKSPACE MOVED TO TRASH: $trash_destination"
+        else
+          print -u2 "DMG WORKSPACE PRESERVED: $WORK_DIR"
+        fi
       else
         print -u2 "DMG WORKSPACE PRESERVED: $WORK_DIR"
       fi
@@ -85,7 +110,32 @@ if [[ "$BUILD_COMPONENTS" == "1" ]]; then
 else
   "$ROOT/scripts/verify-app.sh" "$APP_DIR"
   "$ROOT/scripts/verify-doubao-driver.sh" "$OUTPUT_DIR/MiRemoteV2ch.driver"
-  "$ROOT/scripts/verify-doubao-driver-pkg.sh" "$OUTPUT_DIR/$INSTALL_PACKAGE" install
+  if [[ "$SAYALL_PRIVATE_PLATFORM_MODE" == "public" ]]; then
+    if [[ -x "$APP_DIR/Contents/Helpers/SayAllAppleRemoteHCIService" ]]; then
+      print -u2 "SAYALL_PRIVATE_PLATFORM_MODE=public cannot package an App bundle containing SayAllAppleRemoteHCIService"
+      exit 1
+    fi
+    test -f "$OUTPUT_DIR/$INSTALL_PACKAGE"
+    PUBLIC_PKG_CHECK_ROOT="$(mktemp -d "$WORK_DIR/public-pkg-check.XXXXXX")"
+    PUBLIC_PKG_CHECK_EXPANDED="$PUBLIC_PKG_CHECK_ROOT/expanded"
+    /usr/sbin/pkgutil --expand "$OUTPUT_DIR/$INSTALL_PACKAGE" "$PUBLIC_PKG_CHECK_EXPANDED"
+    python3 "$ROOT/scripts/verify-installer-privacy-policy.py" --expanded "$PUBLIC_PKG_CHECK_EXPANDED"
+    /usr/bin/xmllint --noout "$PUBLIC_PKG_CHECK_EXPANDED/Distribution"
+    test -d "$PUBLIC_PKG_CHECK_EXPANDED/RemoteMicComponent.pkg"
+    test ! -e "$PUBLIC_PKG_CHECK_EXPANDED/SiriRemoteComponent.pkg"
+    /usr/bin/grep -Fq 'RemoteMicComponent.pkg</pkg-ref>' "$PUBLIC_PKG_CHECK_EXPANDED/Distribution"
+    /usr/bin/grep -Fq '<license file="License.txt"/>' "$PUBLIC_PKG_CHECK_EXPANDED/Distribution"
+    if /usr/bin/grep -Fq 'SiriRemoteComponent.pkg' "$PUBLIC_PKG_CHECK_EXPANDED/Distribution"; then
+      print -u2 "public installer Distribution must not reference SiriRemoteComponent.pkg"
+      exit 1
+    fi
+    if /usr/bin/grep -Fq 'id="siri-remote"' "$PUBLIC_PKG_CHECK_EXPANDED/Distribution"; then
+      print -u2 "public installer Distribution must not define siri-remote choice"
+      exit 1
+    fi
+  else
+    "$ROOT/scripts/verify-doubao-driver-pkg.sh" "$OUTPUT_DIR/$INSTALL_PACKAGE" install
+  fi
   "$ROOT/scripts/verify-doubao-driver-pkg.sh" "$OUTPUT_DIR/$UNINSTALL_PACKAGE" uninstall
 fi
 
@@ -96,6 +146,7 @@ if [[ -e "$DMG" || -L "$DMG" ]]; then
   USER_HOME_DIRECTORY="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
   TRASH_DIRECTORY="$USER_HOME_DIRECTORY/.Trash"
   TRASH_DESTINATION="$TRASH_DIRECTORY/${DMG:t}.dmg-build.$(date -u +%Y%m%dT%H%M%SZ).$$"
+  /bin/mkdir -p -- "$TRASH_DIRECTORY"
   test -d "$TRASH_DIRECTORY"
   test ! -e "$TRASH_DESTINATION"
   /bin/mv -n -- "$DMG" "$TRASH_DESTINATION"

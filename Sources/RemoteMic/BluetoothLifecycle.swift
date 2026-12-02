@@ -90,16 +90,61 @@ enum XiaomiVoiceRemoteNameMatcher {
     /// 白名单集中在 `VoiceRemoteCatalog.adoptedAdvertisedNames`，这里不再单独维护一份。
     private static let approvedNames: Set<String> = VoiceRemoteCatalog.adoptedAdvertisedNames
 
+    private static let approvedInitialASCIIBytes: Set<UInt8> = {
+        var bytes: Set<UInt8> = []
+        for name in approvedNames {
+            if let first = name.utf8.first, first < 0x80 {
+                bytes.insert(first)
+            }
+        }
+        return bytes
+    }()
+
+    private static let approvedInitialNonASCIIScalars: Set<Unicode.Scalar> = {
+        var scalars: Set<Unicode.Scalar> = []
+        for name in approvedNames {
+            if let first = name.unicodeScalars.first, first.value >= 0x80 {
+                scalars.insert(first)
+            }
+        }
+        return scalars
+    }()
+
     static func matches(_ rawName: String?) -> Bool {
         recognizedName(rawName) != nil
     }
 
     /// 返回命中的规范名，便于日志说明「按哪个名字认出来的」。
     static func recognizedName(_ rawName: String?) -> String? {
-        guard let rawName else { return nil }
+        guard let rawName, mayMatch(rawName) else { return nil }
         let normalized = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty, approvedNames.contains(normalized) else { return nil }
         return normalized
+    }
+
+    private static func mayMatch(_ rawName: String) -> Bool {
+        let utf8 = rawName.utf8
+        var index = utf8.startIndex
+        while index < utf8.endIndex {
+            let byte = utf8[index]
+            if byte == 0x20 || (byte >= 0x09 && byte <= 0x0D) {
+                utf8.formIndex(after: &index)
+                continue
+            }
+            if byte < 0x80 {
+                let lowered = (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
+                return approvedInitialASCIIBytes.contains(lowered)
+            }
+            guard let scalar = rawName.unicodeScalars[index...].first else { return false }
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) ||
+                scalar.properties.isUppercase ||
+                scalar.properties.isTitlecase
+            {
+                return true
+            }
+            return approvedInitialNonASCIIScalars.contains(scalar)
+        }
+        return false
     }
 }
 
@@ -121,6 +166,26 @@ enum ForeignVoiceRemoteProduct {
         "g10",
     ]
 
+    private static let rejectedInitialASCIIBytes: Set<UInt8> = {
+        var bytes: Set<UInt8> = []
+        for name in rejectedNames {
+            if let first = name.utf8.first, first < 0x80 {
+                bytes.insert(first)
+            }
+        }
+        return bytes
+    }()
+
+    private static let rejectedInitialNonASCIIScalars: Set<Unicode.Scalar> = {
+        var scalars: Set<Unicode.Scalar> = []
+        for name in rejectedNames {
+            if let first = name.unicodeScalars.first, first.value >= 0x80 {
+                scalars.insert(first)
+            }
+        }
+        return scalars
+    }()
+
     static func isRejected(name: String?) -> Bool {
         rejectedName(name) != nil
     }
@@ -131,7 +196,7 @@ enum ForeignVoiceRemoteProduct {
     }
 
     private static func normalized(_ name: String?) -> String? {
-        guard let name else { return nil }
+        guard let name, mayMatchRejectedName(name) else { return nil }
         let trimmed = name
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -139,6 +204,32 @@ enum ForeignVoiceRemoteProduct {
             .replacingOccurrences(of: "-", with: " ")
         let collapsed = trimmed.split(separator: " ").joined(separator: " ")
         return collapsed.isEmpty ? nil : collapsed
+    }
+
+    private static func mayMatchRejectedName(_ name: String) -> Bool {
+        let utf8 = name.utf8
+        var index = utf8.startIndex
+        while index < utf8.endIndex {
+            let byte = utf8[index]
+            // Skip ASCII whitespace as well as '_' (0x5F) and '-' (0x2D) which normalize to space.
+            if byte == 0x20 || (byte >= 0x09 && byte <= 0x0D) || byte == 0x5F || byte == 0x2D {
+                utf8.formIndex(after: &index)
+                continue
+            }
+            if byte < 0x80 {
+                let lowered = (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
+                return rejectedInitialASCIIBytes.contains(lowered)
+            }
+            guard let scalar = name.unicodeScalars[index...].first else { return false }
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) ||
+                scalar.properties.isUppercase ||
+                scalar.properties.isTitlecase
+            {
+                return true
+            }
+            return rejectedInitialNonASCIIScalars.contains(scalar)
+        }
+        return false
     }
 }
 
@@ -168,13 +259,14 @@ enum BluetoothDiscoveryScanPolicy {
         if advertisesVoiceService {
             return true
         }
+        let namesDiffer = peripheralName != advertisedName
         if XiaomiVoiceRemoteNameMatcher.matches(advertisedName) ||
-            XiaomiVoiceRemoteNameMatcher.matches(peripheralName) {
+            (namesDiffer && XiaomiVoiceRemoteNameMatcher.matches(peripheralName)) {
             return true
         }
         // 外来产品也要进入 `adopt`，由统一准入层记录拒绝原因，避免静默放过。
         if ForeignVoiceRemoteProduct.isRejected(name: advertisedName) ||
-            ForeignVoiceRemoteProduct.isRejected(name: peripheralName) {
+            (namesDiffer && ForeignVoiceRemoteProduct.isRejected(name: peripheralName)) {
             return true
         }
         return false
@@ -497,6 +589,9 @@ enum BluetoothScanRecoveryPolicy {
     /// 单个扫描窗口。取 20 秒：覆盖遥控器从省电态恢复广播的时间，又明显小于 60 秒退避上限。
     static let scanWindow: TimeInterval = 20
 
+    /// Saved-target reconnects use per-attempt scan timeouts (`scanWindow`);
+    /// unpaired discovery (`hasSavedTarget == false`) is bounded externally by
+    /// `RemoteConnectionRecovery.discoveryWindow` in `XiaomiBluetoothBridge`.
     static func shouldStartScanTimeout(hasSavedTarget: Bool) -> Bool {
         hasSavedTarget
     }

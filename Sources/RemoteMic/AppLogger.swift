@@ -41,7 +41,9 @@ final class AppLogger: PublicDiagnosticEventSink {
         category: "AppLogger"
     )
     static let defaultMaximumFileSize: UInt64 = 10_000_000
+    static let defaultPlaintextMaximumFileSize: UInt64 = 5 * 1_024 * 1_024
     private static let maximumPublicEvents = 256
+    private static let controlOrNewlineScalars = CharacterSet.controlCharacters.union(.newlines)
 
     private let queue = DispatchQueue(label: "RemoteMic.logger")
     private let queueKey = DispatchSpecificKey<UInt8>()
@@ -82,7 +84,16 @@ final class AppLogger: PublicDiagnosticEventSink {
     private var publicEvents: [PublicDiagnosticEvent] = []
     private let publicEventStore: PublicDiagnosticEventStore?
     private let plaintextLogURL: URL
+    private let plaintextBackupLogURL: URL
+    private let lockURL: URL
+    private let plaintextMaximumFileSize: UInt64
     private var usesPlaintextFallback = false
+    private var lockDescriptor: Int32 = -1
+    private var lockInode: ino_t = 0
+    private var lockDevice: dev_t = 0
+    private var plaintextDescriptor: Int32 = -1
+    private var plaintextInode: ino_t = 0
+    private var plaintextDevice: dev_t = 0
 
     private convenience init() {
         let fileManager = FileManager.default
@@ -100,9 +111,15 @@ final class AppLogger: PublicDiagnosticEventSink {
             metadata: .current(),
             fileManager: fileManager,
             publicKeyDataProvider: { DiagnosticLogPublicKeyConfiguration.current() },
-            publicEventStore: loggingEnabled ? PublicDiagnosticEventStore(fileURL:
-                fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("SayAll/Diagnostics/public-events.json")
+            publicEventStore: loggingEnabled ? PublicDiagnosticEventStore(
+                fileURL: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("SayAll/Diagnostics/public-events.json"),
+                persistenceDebounceInterval: 2.0,
+                onPersistenceError: { error in
+                    Self.systemLogger.error(
+                        "public_event_store_write_failed \(Self.errorFields(error), privacy: .public)"
+                    )
+                }
             ) : nil,
             isEnabled: loggingEnabled
         )
@@ -112,6 +129,7 @@ final class AppLogger: PublicDiagnosticEventSink {
         logURL: URL,
         metadata: Metadata = .current(),
         maximumFileSize: UInt64 = AppLogger.defaultMaximumFileSize,
+        plaintextMaximumFileSize: UInt64? = nil,
         archiveCount: Int = 15,
         fileManager: FileManager = .default,
         retirementHandler: RetirementHandler? = nil,
@@ -128,7 +146,11 @@ final class AppLogger: PublicDiagnosticEventSink {
         queue.setSpecific(key: queueKey, value: 1)
         self.logURL = logURL
         self.activeLogURL = logURL
-        self.plaintextLogURL = Self.plaintextLogURL(for: logURL)
+        self.lockURL = logURL.deletingLastPathComponent()
+            .appendingPathComponent(".sayall-diagnostic-log.lock")
+        let plaintextURL = Self.plaintextLogURL(for: logURL)
+        self.plaintextLogURL = plaintextURL
+        self.plaintextBackupLogURL = plaintextURL.appendingPathExtension("1")
         self.publicKeyDataProvider = publicKeyDataProvider
         self.maximumFileCount = max(1, archiveCount + 1)
         self.maximumDirectorySize = max(maximumFileSize, maximumDirectorySize)
@@ -142,7 +164,12 @@ final class AppLogger: PublicDiagnosticEventSink {
             version: Self.stableToken(metadata.version),
             build: Self.stableToken(metadata.build)
         )
-        self.maximumFileSize = max(1, maximumFileSize)
+        let resolvedMaximumFileSize = max(1, maximumFileSize)
+        self.maximumFileSize = resolvedMaximumFileSize
+        self.plaintextMaximumFileSize = max(
+            1,
+            plaintextMaximumFileSize ?? min(resolvedMaximumFileSize, Self.defaultPlaintextMaximumFileSize)
+        )
         self.fileManager = fileManager
         self.now = now
         self.reportFailure = reportFailure ?? { message in
@@ -170,11 +197,14 @@ final class AppLogger: PublicDiagnosticEventSink {
 
             guard publicKeyDataProvider() != nil else {
                 usesPlaintextFallback = true
-                try preparePlaintextLog()
+                try withExclusiveLogLock {
+                    try preparePlaintextLog()
+                }
                 diagnose("encryption_public_key_missing")
                 appendPlaintextRecord(
                     message: "LOGGING mode=plaintext reason=encryption_public_key_missing",
-                    date: now()
+                    date: now(),
+                    alreadyNormalized: true
                 )
                 return
             }
@@ -212,7 +242,7 @@ final class AppLogger: PublicDiagnosticEventSink {
             }
             self.flushRepeats()
             self.lastMessage = normalized
-            self.appendRecord(message: normalized, date: date)
+            self.appendRecord(message: normalized, date: date, alreadyNormalized: true)
         }
     }
 
@@ -231,14 +261,15 @@ final class AppLogger: PublicDiagnosticEventSink {
             self.lastMessage = nil
             let eventDate = self.now()
             self.flushObservationRepeats(at: eventDate)
-            self.appendRecord(message: "\(normalizedEvent) BEGIN", date: eventDate)
+            self.appendRecord(message: "\(normalizedEvent) BEGIN", date: eventDate, alreadyNormalized: true)
             for line in lines {
                 self.appendRecord(
                     message: "\(normalizedEvent) FIELD \(line)",
-                    date: eventDate
+                    date: eventDate,
+                    alreadyNormalized: true
                 )
             }
-            self.appendRecord(message: "\(normalizedEvent) END", date: eventDate)
+            self.appendRecord(message: "\(normalizedEvent) END", date: eventDate, alreadyNormalized: true)
         }
     }
 
@@ -298,20 +329,30 @@ final class AppLogger: PublicDiagnosticEventSink {
         queue.sync {
             flushObservationRepeats(at: now())
             flushRepeats()
+            if let publicEventStore {
+                do { try publicEventStore.flush() }
+                catch { diagnose("public_event_store_write_failed", error: error) }
+            }
         }
     }
 
     deinit {
-        if DispatchQueue.getSpecific(key: queueKey) != nil {
-            flushObservationRepeats(at: now())
-            flushRepeats()
-        } else {
-            queue.sync {
+        if isEnabled {
+            if DispatchQueue.getSpecific(key: queueKey) != nil {
                 flushObservationRepeats(at: now())
                 flushRepeats()
+                try? publicEventStore?.flush()
+            } else {
+                queue.sync {
+                    flushObservationRepeats(at: now())
+                    flushRepeats()
+                    try? publicEventStore?.flush()
+                }
             }
         }
         if activeDescriptor >= 0 { _ = Darwin.close(activeDescriptor) }
+        closePlaintextDescriptor()
+        closeLockDescriptor()
     }
 
     private static func isCoalescibleState(_ message: String) -> Bool {
@@ -356,7 +397,7 @@ final class AppLogger: PublicDiagnosticEventSink {
                 observations.removeValue(forKey: evictedKey)
             }
             observations[key] = Observation(message: message)
-            appendRecord(message: message, date: date)
+            appendRecord(message: message, date: date, alreadyNormalized: true)
             return
         }
         observation.message = message
@@ -380,7 +421,8 @@ final class AppLogger: PublicDiagnosticEventSink {
                 "first_at_ms=\(Int64(first.timeIntervalSince1970 * 1_000)) " +
                 "last_at_ms=\(Int64(last.timeIntervalSince1970 * 1_000)) " +
                 "last_observation=\(observation.message)",
-            date: date
+            date: date,
+            alreadyNormalized: true
         )
         observation.repeatCount = 0
         observation.firstRepeatDate = nil
@@ -391,9 +433,13 @@ final class AppLogger: PublicDiagnosticEventSink {
     private func flushRepeats() {
         guard repeatCount > 0, let message = lastMessage,
               let first = firstRepeatDate, let last = lastRepeatDate else { return }
-        appendRecord(message: "LOG REPEAT repeat_count=\(repeatCount) " +
-            "first_at_ms=\(Int64(first.timeIntervalSince1970 * 1000)) " +
-            "last_at_ms=\(Int64(last.timeIntervalSince1970 * 1000)) state=\(message)", date: last)
+        appendRecord(
+            message: "LOG REPEAT repeat_count=\(repeatCount) " +
+                "first_at_ms=\(Int64(first.timeIntervalSince1970 * 1000)) " +
+                "last_at_ms=\(Int64(last.timeIntervalSince1970 * 1000)) state=\(message)",
+            date: last,
+            alreadyNormalized: true
+        )
         repeatCount = 0
         firstRepeatDate = nil
         lastRepeatDate = nil
@@ -443,22 +489,26 @@ final class AppLogger: PublicDiagnosticEventSink {
     }
 
     static func stableToken(_ value: String) -> String {
-        let token = String(value.unicodeScalars.map { scalar -> Character in
-            switch scalar.value {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(value.utf8.count)
+        for scalar in value.unicodeScalars {
+            let code = scalar.value
+            switch code {
             case 48 ... 57, 65 ... 90, 97 ... 122, 45, 46, 95:
-                return Character(String(scalar))
+                bytes.append(UInt8(code))
             default:
-                return "_"
+                bytes.append(0x5F)
             }
-        })
-        return token.isEmpty ? "unknown" : token
+        }
+        return bytes.isEmpty ? "unknown" : String(decoding: bytes, as: UTF8.self)
     }
 
-    private func appendRecord(message: String, date: Date) {
+    private func appendRecord(message: String, date: Date, alreadyNormalized: Bool = false) {
         if usesPlaintextFallback {
-            appendPlaintextRecord(message: message, date: date)
+            appendPlaintextRecord(message: message, date: date, alreadyNormalized: alreadyNormalized)
             return
         }
+        let normalizedMessage = alreadyNormalized ? message : Self.singleLine(message)
         do {
             // Size includes framing and AES-GCM overhead. Reject one oversized event,
             // rather than creating empty segments or silently breaking the size budget.
@@ -466,7 +516,7 @@ final class AppLogger: PublicDiagnosticEventSink {
                 guard let fileKey else { throw DiagnosticLogEnvelope.Error.invalidRecord }
                 let line = "\(formatter.string(from: date)) pid=\(metadata.processID) " +
                     "ver=\(metadata.version) build=\(metadata.build) seq=\(nextSequence) " +
-                    "\(Self.singleLine(message))\n"
+                    "\(normalizedMessage)\n"
                 let sealed = try AES.GCM.seal(Data(line.utf8), using: fileKey,
                     authenticating: DiagnosticLogEnvelope.associatedData(sessionID: sessionID, sequence: nextSequence))
                 guard let combined = sealed.combined, combined.count <= Int(UInt32.max)
@@ -605,7 +655,10 @@ final class AppLogger: PublicDiagnosticEventSink {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         defer { _ = Darwin.close(descriptor) }
+        try writeAll(data, toDescriptor: descriptor)
+    }
 
+    private func writeAll(_ data: Data, toDescriptor descriptor: Int32) throws {
         try data.withUnsafeBytes { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             var offset = 0
@@ -626,29 +679,63 @@ final class AppLogger: PublicDiagnosticEventSink {
         }
     }
 
-    private func preparePlaintextLog() throws {
-        if !fileManager.fileExists(atPath: plaintextLogURL.path) {
-            guard fileManager.createFile(
-                atPath: plaintextLogURL.path,
-                contents: nil,
-                attributes: [.posixPermissions: 0o600]
-            ) else {
-                throw POSIXError(.EIO)
-            }
+    private func closePlaintextDescriptor() {
+        if plaintextDescriptor >= 0 {
+            _ = Darwin.close(plaintextDescriptor)
+            plaintextDescriptor = -1
         }
-        try fileManager.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: plaintextLogURL.path
-        )
+        plaintextInode = 0
+        plaintextDevice = 0
     }
 
-    private func appendPlaintextRecord(message: String, date: Date) {
+    private func closeLockDescriptor() {
+        if lockDescriptor >= 0 {
+            _ = Darwin.close(lockDescriptor)
+            lockDescriptor = -1
+        }
+        lockInode = 0
+        lockDevice = 0
+    }
+
+    private func preparePlaintextLog() throws {
+        let descriptor = Darwin.open(
+            plaintextLogURL.path,
+            O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(S_IRUSR | S_IWUSR)
+        )
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard Darwin.fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
+            let errorCode = errno
+            _ = Darwin.close(descriptor)
+            throw POSIXError(POSIXErrorCode(rawValue: errorCode) ?? .EIO)
+        }
+        var fdStat = stat()
+        guard Darwin.fstat(descriptor, &fdStat) == 0 else {
+            let errorCode = errno
+            _ = Darwin.close(descriptor)
+            throw POSIXError(POSIXErrorCode(rawValue: errorCode) ?? .EIO)
+        }
+        guard (fdStat.st_mode & S_IFMT) == S_IFREG else {
+            _ = Darwin.close(descriptor)
+            throw POSIXError(.EINVAL)
+        }
+        closePlaintextDescriptor()
+        plaintextDescriptor = descriptor
+        plaintextInode = fdStat.st_ino
+        plaintextDevice = fdStat.st_dev
+    }
+
+    private func appendPlaintextRecord(message: String, date: Date, alreadyNormalized: Bool = false) {
         do {
+            let normalizedMessage = alreadyNormalized ? message : Self.singleLine(message)
             let line = "\(formatter.string(from: date)) pid=\(metadata.processID) " +
                 "ver=\(metadata.version) build=\(metadata.build) seq=\(nextSequence) " +
-                "\(Self.singleLine(message))\n"
+                "\(normalizedMessage)\n"
+            let data = Data(line.utf8)
             try withExclusiveLogLock {
-                try appendAtomically(Data(line.utf8), to: plaintextLogURL)
+                try appendPlaintextDataLocked(data)
             }
             nextSequence += 1
         } catch {
@@ -657,9 +744,101 @@ final class AppLogger: PublicDiagnosticEventSink {
         }
     }
 
-    private func withExclusiveLogLock<T>(_ operation: () throws -> T) throws -> T {
-        let lockURL = logURL.deletingLastPathComponent()
-            .appendingPathComponent(".sayall-diagnostic-log.lock")
+    private func appendPlaintextDataLocked(_ data: Data) throws {
+        var pathStat = stat()
+        let currentSize: UInt64
+        if Darwin.lstat(plaintextLogURL.path, &pathStat) == 0 {
+            let fileType = pathStat.st_mode & S_IFMT
+            if fileType == S_IFLNK {
+                closePlaintextDescriptor()
+                throw POSIXError(.ELOOP)
+            }
+            if fileType == S_IFDIR {
+                closePlaintextDescriptor()
+                throw POSIXError(.EISDIR)
+            }
+            guard fileType == S_IFREG else {
+                closePlaintextDescriptor()
+                throw POSIXError(.EINVAL)
+            }
+            if plaintextDescriptor >= 0 &&
+                (pathStat.st_ino != plaintextInode || pathStat.st_dev != plaintextDevice)
+            {
+                closePlaintextDescriptor()
+            }
+            currentSize = UInt64(max(0, pathStat.st_size))
+        } else if errno == ENOENT {
+            closePlaintextDescriptor()
+            currentSize = 0
+        } else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+
+        let (projectedSize, overflow) = currentSize.addingReportingOverflow(UInt64(data.count))
+        if currentSize > 0 && (overflow || projectedSize > plaintextMaximumFileSize) {
+            if plaintextDescriptor >= 0 {
+                _ = Darwin.fchmod(plaintextDescriptor, mode_t(S_IRUSR | S_IWUSR))
+                closePlaintextDescriptor()
+            } else {
+                let modeDescriptor = Darwin.open(
+                    plaintextLogURL.path,
+                    O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+                )
+                if modeDescriptor >= 0 {
+                    defer { _ = Darwin.close(modeDescriptor) }
+                    var modeStat = stat()
+                    if Darwin.fstat(modeDescriptor, &modeStat) == 0 &&
+                        (modeStat.st_mode & S_IFMT) == S_IFREG
+                    {
+                        _ = Darwin.fchmod(modeDescriptor, mode_t(S_IRUSR | S_IWUSR))
+                    }
+                }
+            }
+            if Darwin.unlink(plaintextBackupLogURL.path) != 0 && errno != ENOENT {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            guard Darwin.rename(plaintextLogURL.path, plaintextBackupLogURL.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+
+        if plaintextDescriptor < 0 {
+            let descriptor = Darwin.open(
+                plaintextLogURL.path,
+                O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
+                mode_t(S_IRUSR | S_IWUSR)
+            )
+            guard descriptor >= 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            _ = Darwin.fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR))
+            var fdStat = stat()
+            guard Darwin.fstat(descriptor, &fdStat) == 0 else {
+                let errorCode = errno
+                _ = Darwin.close(descriptor)
+                throw POSIXError(POSIXErrorCode(rawValue: errorCode) ?? .EIO)
+            }
+            guard (fdStat.st_mode & S_IFMT) == S_IFREG else {
+                _ = Darwin.close(descriptor)
+                throw POSIXError(.EINVAL)
+            }
+            plaintextDescriptor = descriptor
+            plaintextInode = fdStat.st_ino
+            plaintextDevice = fdStat.st_dev
+        }
+
+        do {
+            try writeAll(data, toDescriptor: plaintextDescriptor)
+        } catch {
+            closePlaintextDescriptor()
+            throw error
+        }
+    }
+
+    private func ensureLockDescriptor() throws -> Int32 {
+        if lockDescriptor >= 0 {
+            return lockDescriptor
+        }
         let descriptor = Darwin.open(
             lockURL.path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
@@ -668,22 +847,88 @@ final class AppLogger: PublicDiagnosticEventSink {
         guard descriptor >= 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        defer { _ = Darwin.close(descriptor) }
-
-        while flock(descriptor, LOCK_EX) != 0 {
+        guard Darwin.fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
             let errorCode = errno
-            if errorCode == EINTR { continue }
+            _ = Darwin.close(descriptor)
             throw POSIXError(POSIXErrorCode(rawValue: errorCode) ?? .EIO)
         }
-        defer { _ = flock(descriptor, LOCK_UN) }
-        return try operation()
+        var fdStat = stat()
+        guard Darwin.fstat(descriptor, &fdStat) == 0 else {
+            let errorCode = errno
+            _ = Darwin.close(descriptor)
+            throw POSIXError(POSIXErrorCode(rawValue: errorCode) ?? .EIO)
+        }
+        guard (fdStat.st_mode & S_IFMT) == S_IFREG else {
+            _ = Darwin.close(descriptor)
+            throw POSIXError(.EINVAL)
+        }
+        lockDescriptor = descriptor
+        lockInode = fdStat.st_ino
+        lockDevice = fdStat.st_dev
+        return descriptor
+    }
+
+    private func withExclusiveLogLock<T>(_ operation: () throws -> T) throws -> T {
+        let maxAttempts = 4
+        for _ in 0..<maxAttempts {
+            let descriptor = try ensureLockDescriptor()
+            var acquired = false
+            var needsRetry = false
+            while !acquired {
+                if flock(descriptor, LOCK_EX) == 0 {
+                    acquired = true
+                    break
+                }
+                let errorCode = errno
+                if errorCode == EINTR { continue }
+                if errorCode == EBADF {
+                    closeLockDescriptor()
+                    needsRetry = true
+                    break
+                }
+                throw POSIXError(POSIXErrorCode(rawValue: errorCode) ?? .EIO)
+            }
+            if needsRetry {
+                continue
+            }
+
+            var pathStat = stat()
+            if Darwin.lstat(lockURL.path, &pathStat) == 0 {
+                let fileType = pathStat.st_mode & S_IFMT
+                if fileType == S_IFLNK {
+                    _ = flock(descriptor, LOCK_UN)
+                    closeLockDescriptor()
+                    throw POSIXError(.ELOOP)
+                }
+                guard fileType == S_IFREG else {
+                    _ = flock(descriptor, LOCK_UN)
+                    closeLockDescriptor()
+                    throw POSIXError(.EINVAL)
+                }
+                if pathStat.st_ino == lockInode && pathStat.st_dev == lockDevice {
+                    defer { _ = flock(descriptor, LOCK_UN) }
+                    return try operation()
+                }
+                _ = flock(descriptor, LOCK_UN)
+                closeLockDescriptor()
+                continue
+            }
+
+            let lstatError = errno
+            _ = flock(descriptor, LOCK_UN)
+            closeLockDescriptor()
+            if lstatError == ENOENT {
+                continue
+            }
+            throw POSIXError(POSIXErrorCode(rawValue: lstatError) ?? .EIO)
+        }
+        throw POSIXError(.EAGAIN)
     }
 
     private func fileSize(at url: URL) -> UInt64 {
-        guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
-              let value = attributes[.size] as? NSNumber
-        else { return 0 }
-        return value.uint64Value
+        var fileStat = stat()
+        guard Darwin.lstat(url.path, &fileStat) == 0 else { return 0 }
+        return UInt64(max(0, fileStat.st_size))
     }
 
     private func diagnose(_ operation: String, error: Error? = nil) {
@@ -694,15 +939,53 @@ final class AppLogger: PublicDiagnosticEventSink {
         }
     }
 
-    private static func singleLine(_ message: String) -> String {
-        String(message.unicodeScalars.map { scalar in
-            if CharacterSet.controlCharacters.contains(scalar) ||
-                CharacterSet.newlines.contains(scalar)
-            {
-                return " "
+    static func singleLine(_ message: String) -> String {
+        var hasControlOrNewline = false
+        var hasNonASCII = false
+        for byte in message.utf8 {
+            if byte >= 0x80 {
+                hasNonASCII = true
+                break
             }
-            return Character(String(scalar))
-        })
+            if byte < 0x20 || byte == 0x7F {
+                hasControlOrNewline = true
+            }
+        }
+        if !hasNonASCII {
+            if !hasControlOrNewline {
+                return message
+            }
+            var bytes = Array(message.utf8)
+            for index in bytes.indices {
+                let byte = bytes[index]
+                if byte < 0x20 || byte == 0x7F {
+                    bytes[index] = 0x20
+                }
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        var needsReplacement = false
+        for scalar in message.unicodeScalars {
+            let value = scalar.value
+            if value < 0x20 || value == 0x7F || (value >= 0x80 && Self.controlOrNewlineScalars.contains(scalar)) {
+                needsReplacement = true
+                break
+            }
+        }
+        if !needsReplacement {
+            return message
+        }
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(message.unicodeScalars.count)
+        for scalar in message.unicodeScalars {
+            let value = scalar.value
+            if value < 0x20 || value == 0x7F || (value >= 0x80 && Self.controlOrNewlineScalars.contains(scalar)) {
+                scalars.append(Unicode.Scalar(0x20))
+            } else {
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars)
     }
 
     private static func dayIdentifier(_ date: Date) -> String {

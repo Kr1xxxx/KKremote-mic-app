@@ -646,6 +646,120 @@ enum CoreAudioDeviceCatalog {
         return transportType
     }
 
+    static let unavailableSampleRateLabel = "--"
+
+    static func nominalSampleRate(for deviceUID: String) -> Double? {
+        guard !deviceUID.isEmpty else { return nil }
+        return withPropertyLock {
+            guard let deviceID = deviceIDLocked(forUID: deviceUID) else { return nil }
+            return nominalSampleRateLocked(for: deviceID)
+        }
+    }
+
+    static func formattedSampleRateLabel(hz: Double?) -> String {
+        guard let hz, hz.isFinite, hz > 0 else {
+            return unavailableSampleRateLabel
+        }
+        if hz < 1_000 {
+            let roundedHz = Int(hz.rounded())
+            return roundedHz > 0 ? "\(roundedHz)Hz" : unavailableSampleRateLabel
+        }
+        let khz = hz / 1_000
+        let roundedTenth = (khz * 10).rounded() / 10
+        guard roundedTenth.isFinite, roundedTenth > 0, roundedTenth < Double(Int.max / 2) else {
+            return unavailableSampleRateLabel
+        }
+        if abs(roundedTenth - roundedTenth.rounded()) < 0.001 {
+            return "\(Int(roundedTenth.rounded()))kHz"
+        }
+        return String(
+            format: "%.1fkHz",
+            locale: Locale(identifier: "en_US_POSIX"),
+            roundedTenth
+        )
+    }
+
+    private static func deviceIDLocked(forUID uid: String) -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        let sizeStatus = AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            &size
+        )
+        guard sizeStatus == noErr else {
+            AppLogger.shared.write(
+                "AUDIO SAMPLE_RATE phase=failed stage=enumerate_size " +
+                    AppLogger.errorFields(domain: "os_status", code: Int(sizeStatus))
+            )
+            return nil
+        }
+
+        let count = Int(size) / MemoryLayout<AudioDeviceID>.size
+        guard count > 0 else { return nil }
+        var deviceIDs = Array(repeating: AudioDeviceID(0), count: count)
+        let status = deviceIDs.withUnsafeMutableBufferPointer { buffer -> OSStatus in
+            guard let baseAddress = buffer.baseAddress else { return OSStatus(-1) }
+            return AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                0,
+                nil,
+                &size,
+                baseAddress
+            )
+        }
+        guard status == noErr else {
+            AppLogger.shared.write(
+                "AUDIO SAMPLE_RATE phase=failed stage=enumerate_devices " +
+                    AppLogger.errorFields(domain: "os_status", code: Int(status))
+            )
+            return nil
+        }
+
+        for deviceID in deviceIDs where deviceID != kAudioObjectUnknown {
+            if stringProperty(deviceID, selector: kAudioDevicePropertyDeviceUID) == uid {
+                return deviceID
+            }
+        }
+        return nil
+    }
+
+    private static func nominalSampleRateLocked(for deviceID: AudioDeviceID) -> Double? {
+        guard deviceID != kAudioObjectUnknown else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &address) else { return nil }
+        var sampleRate = Float64(0)
+        var size = UInt32(MemoryLayout<Float64>.size)
+        let status = AudioObjectGetPropertyData(
+            deviceID,
+            &address,
+            0,
+            nil,
+            &size,
+            &sampleRate
+        )
+        guard status == noErr else {
+            AppLogger.shared.write(
+                "AUDIO SAMPLE_RATE phase=failed " +
+                    AppLogger.errorFields(domain: "os_status", code: Int(status))
+            )
+            return nil
+        }
+        let value = Double(sampleRate)
+        return value.isFinite && value > 0 ? value : nil
+    }
+
     private static func withPropertyLock<T>(_ operation: () -> T) -> T {
         propertyLock.lock()
         defer { propertyLock.unlock() }
@@ -892,6 +1006,7 @@ final class VirtualAudioOutput {
     }
 
     private struct DrainRequest {
+        let requestID: UInt64
         let source: String
         let operationID: UInt64
         let startedAtUptime: TimeInterval
@@ -920,7 +1035,9 @@ final class VirtualAudioOutput {
     private var pendingByDeliveryGeneration: [Int: PendingDeliveryCounters] = [:]
     private var pendingDrainLogContexts: [String] = []
     private var drainRequests: [DrainRequest] = []
+    private var drainDeadlineWorkItems: [UInt64: DispatchWorkItem] = [:]
     private var drainGeneration: UInt64 = 0
+    private var nextDrainRequestID: UInt64 = 0
     private var nextDrainOperationID: UInt64 = 0
     private let logger: (String) -> Void
     private let uptime: () -> TimeInterval
@@ -1502,9 +1619,12 @@ final class VirtualAudioOutput {
         completion: @escaping (VirtualAudioDrainOutcome) -> Void
     ) {
         playbackLock.lock()
+        nextDrainRequestID &+= 1
+        let requestID = nextDrainRequestID
         nextDrainOperationID &+= 1
         let resolvedOperationID = operationID ?? nextDrainOperationID
         let request = DrainRequest(
+            requestID: requestID,
             source: source,
             operationID: resolvedOperationID,
             startedAtUptime: uptime(),
@@ -1555,20 +1675,42 @@ final class VirtualAudioOutput {
             return
         }
         if let maximumDelay, let generation {
-            DispatchQueue.main.asyncAfter(deadline: .now() + maximumDelay) { [weak self] in
-                self?.finishDrainIfNeeded(generation: generation)
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.finishDrainIfNeeded(generation: generation, requestID: requestID)
+            }
+            var shouldSchedule = false
+            playbackLock.lock()
+            if drainGeneration == generation &&
+                drainRequests.contains(where: { $0.requestID == requestID }) {
+                drainDeadlineWorkItems[requestID] = workItem
+                shouldSchedule = true
+            }
+            playbackLock.unlock()
+            if shouldSchedule {
+                DispatchQueue.main.asyncAfter(deadline: .now() + maximumDelay, execute: workItem)
             }
         }
     }
 
-    func cancelPendingDrain() {
+    func cancelPendingDrain(source: String? = nil) {
         playbackLock.lock()
-        let cancelledRequests = drainRequests
+        let cancelledRequests: [DrainRequest]
+        if let source {
+            cancelledRequests = drainRequests.filter { $0.source == source }
+            drainRequests.removeAll { $0.source == source }
+        } else {
+            cancelledRequests = drainRequests
+            drainRequests.removeAll(keepingCapacity: true)
+        }
+        let cancelledWorkItems = takeDrainDeadlineWorkItemsLocked(for: cancelledRequests)
         let pendingBuffers = pendingVoiceBufferCount
         let pendingSamples = pendingVoiceSampleCount
-        drainRequests.removeAll(keepingCapacity: true)
-        drainGeneration &+= 1
+        if drainRequests.isEmpty {
+            drainGeneration &+= 1
+        }
         playbackLock.unlock()
+        cancelledWorkItems.forEach { $0.cancel() }
+        guard !cancelledRequests.isEmpty else { return }
         logDrainRequests(
             cancelledRequests,
             phase: "cancelled",
@@ -1794,9 +1936,12 @@ final class VirtualAudioOutput {
         )
     }
 
-    private func finishDrainIfNeeded(generation: UInt64) {
+    private func finishDrainIfNeeded(generation: UInt64, requestID: UInt64? = nil) {
         playbackLock.lock()
-        let shouldFinish = generation == drainGeneration && !drainRequests.isEmpty
+        let matchesRequest = requestID.map { id in
+            drainRequests.contains(where: { $0.requestID == id })
+        } ?? true
+        let shouldFinish = generation == drainGeneration && !drainRequests.isEmpty && matchesRequest
         let requests = shouldFinish ? drainRequests : []
         let pendingBuffers = pendingVoiceBufferCount
         let pendingSamples = pendingVoiceSampleCount
@@ -1820,6 +1965,25 @@ final class VirtualAudioOutput {
         )
     }
 
+    private func takeDrainDeadlineWorkItemsLocked(for requests: [DrainRequest]) -> [DispatchWorkItem] {
+        var workItems: [DispatchWorkItem] = []
+        workItems.reserveCapacity(requests.count)
+        for request in requests {
+            if let item = drainDeadlineWorkItems.removeValue(forKey: request.requestID) {
+                workItems.append(item)
+            }
+        }
+        return workItems
+    }
+
+    private func cancelDrainDeadlineWorkItems(for requests: [DrainRequest]) {
+        guard !requests.isEmpty else { return }
+        playbackLock.lock()
+        let workItems = takeDrainDeadlineWorkItemsLocked(for: requests)
+        playbackLock.unlock()
+        workItems.forEach { $0.cancel() }
+    }
+
     private func completeDrainRequests(
         _ requests: [DrainRequest],
         outcome: VirtualAudioDrainOutcome,
@@ -1831,6 +1995,7 @@ final class VirtualAudioOutput {
         interruptedBuffers: Int = 0,
         interruptedSamples: Int = 0
     ) {
+        cancelDrainDeadlineWorkItems(for: requests)
         logDrainRequests(
             requests,
             phase: phase,

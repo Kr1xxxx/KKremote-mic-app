@@ -652,6 +652,7 @@ if [[ -e "$APP_DIR" ]]; then
   USER_HOME_DIRECTORY="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
   TRASH_DIRECTORY="$USER_HOME_DIRECTORY/.Trash"
   TRASH_DESTINATION="$TRASH_DIRECTORY/${APP_DIR:t}.build-app.$(date -u +%Y%m%dT%H%M%SZ).$$"
+  /bin/mkdir -p -- "$TRASH_DIRECTORY"
   test -d "$TRASH_DIRECTORY"
   test ! -e "$TRASH_DESTINATION"
   mv "$APP_DIR" "$TRASH_DESTINATION"
@@ -847,19 +848,20 @@ if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
 fi
 ditto --norsrc --noextattr --noqtn --noacl \
   "$SPARKLE_FRAMEWORK" "$APP_DIR/Contents/Frameworks/Sparkle.framework"
-if [[ "$RELEASE_VARIANT" == "intel" ]]; then
-  for sparkle_binary in \
-    "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" \
-    "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" \
-    "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater" \
-    "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/MacOS/Installer" \
-    "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"; do
+for sparkle_binary in \
+  "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" \
+  "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" \
+  "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater" \
+  "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/MacOS/Installer" \
+  "$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/MacOS/Downloader"; do
+  sparkle_archs="$(/usr/bin/lipo -archs "$sparkle_binary")"
+  if [[ "$sparkle_archs" != "$RELEASE_ARCH" ]]; then
     thin_binary="$sparkle_binary.thin"
     /usr/bin/lipo "$sparkle_binary" -thin "$RELEASE_ARCH" -output "$thin_binary"
     /bin/chmod 755 "$thin_binary"
     /bin/mv "$thin_binary" "$sparkle_binary"
-  done
-fi
+  fi
+done
 ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/LICENSE.md" "$APP_DIR/Contents/Resources/LICENSE.md"
 for document in README TECHNICAL TROUBLESHOOTING COPYRIGHT LOGO-LICENSE; do

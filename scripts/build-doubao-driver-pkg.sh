@@ -17,6 +17,9 @@ UNINSTALL_PACKAGE="$OUTPUT_DIR/$RELEASE_UNINSTALL_PACKAGE_NAME"
 LEGACY_UNINSTALL_PACKAGE="$OUTPUT_DIR/卸载豆包兼容麦克风.pkg"
 INSTALLER_SIGNING_IDENTITY="${INSTALLER_SIGNING_IDENTITY:--}"
 REQUIRE_DEVELOPER_ID_SIGNING="${REQUIRE_DEVELOPER_ID_SIGNING:-0}"
+REQUIRE_NOTARIZATION="${REQUIRE_NOTARIZATION:-0}"
+SAYALL_PRIVATE_PLATFORM_MODE="${SAYALL_PRIVATE_PLATFORM_MODE:-required}"
+INCLUDE_SIRI_REMOTE=1
 RELEASE_STAGE_TIMEOUTS="${RELEASE_STAGE_TIMEOUTS:-0}"
 RELEASE_PKGBUILD_TIMEOUT_SECONDS="${RELEASE_PKGBUILD_TIMEOUT_SECONDS:-90}"
 RELEASE_PRODUCTBUILD_TIMEOUT_SECONDS="${RELEASE_PRODUCTBUILD_TIMEOUT_SECONDS:-90}"
@@ -76,16 +79,23 @@ trap cleanup EXIT
 
 test -x /usr/bin/pkgbuild
 test -x /usr/bin/productbuild
-test -f "$DISTRIBUTION"
 test -d "$DISTRIBUTION_RESOURCES/en.lproj"
 test -d "$DISTRIBUTION_RESOURCES/zh-Hans.lproj"
 test -f "$DISTRIBUTION_RESOURCES/en.lproj/License.txt"
 test -f "$DISTRIBUTION_RESOURCES/zh-Hans.lproj/License.txt"
 test -f "$ROOT/packaging/doubao-driver/privacy-policy.lock.json"
 "$ROOT/scripts/verify-installer-privacy-policy.py"
+case "$SAYALL_PRIVATE_PLATFORM_MODE" in
+  auto|public|required) ;;
+  *) print -u2 "SAYALL_PRIVATE_PLATFORM_MODE must be auto, public, or required"; exit 1 ;;
+esac
 case "$REQUIRE_DEVELOPER_ID_SIGNING" in
   0|1) ;;
   *) print -u2 "REQUIRE_DEVELOPER_ID_SIGNING must be 0 or 1"; exit 1 ;;
+esac
+case "$REQUIRE_NOTARIZATION" in
+  0|1) ;;
+  *) print -u2 "REQUIRE_NOTARIZATION must be 0 or 1"; exit 1 ;;
 esac
 case "$RELEASE_STAGE_TIMEOUTS" in
   0|1) ;;
@@ -137,19 +147,102 @@ run_locked_productsign() {
     /usr/bin/productsign --sign "$INSTALLER_SIGNING_IDENTITY" \
     "$input_package" "$output_package"
 }
+verify_public_install_package() {
+  local package_path="$1"
+  local verify_root
+  verify_root="$(/usr/bin/mktemp -d "$WORK_DIR/public-verify.XXXXXX")"
+  local expanded="$verify_root/expanded"
+  local expanded_full="$verify_root/expanded-full"
+  local payload_files="$verify_root/payload.bom.txt"
+  local component_package="$expanded/RemoteMicComponent.pkg"
+  local scripts_dir="$component_package/Scripts"
+  local payload_app payload_driver payload_legacy_driver
+
+  /usr/sbin/pkgutil --expand "$package_path" "$expanded"
+  /usr/bin/xmllint --noout "$expanded/Distribution"
+  python3 "$ROOT/scripts/verify-installer-privacy-policy.py" --expanded "$expanded"
+  test -d "$component_package"
+  test ! -e "$expanded/SiriRemoteComponent.pkg"
+  /usr/bin/grep -Fq 'RemoteMicComponent.pkg</pkg-ref>' "$expanded/Distribution"
+  /usr/bin/grep -Fq '<license file="License.txt"/>' "$expanded/Distribution"
+  if /usr/bin/grep -Fq 'SiriRemoteComponent.pkg' "$expanded/Distribution"; then
+    print -u2 "public installer Distribution must not reference SiriRemoteComponent.pkg"
+    exit 1
+  fi
+  if /usr/bin/grep -Fq 'id="siri-remote"' "$expanded/Distribution"; then
+    print -u2 "public installer Distribution must not define siri-remote choice"
+    exit 1
+  fi
+  /usr/bin/lsbom -s "$component_package/Bom" > "$payload_files"
+  if /usr/bin/grep -q '^./Library/Audio/Plug-Ins/HAL/' "$payload_files"; then
+    print -u2 "Installer payload must stage candidates, never deploy directly to HAL"
+    exit 1
+  fi
+  /usr/bin/grep -qx './Applications/SayAll.app/Contents/MacOS/RemoteMic' "$payload_files"
+  /usr/bin/grep -qx './Library/Application Support/RemoteMic/Installer/MiRemoteV2ch.driver/Contents/MacOS/MiRemoteV2ch' "$payload_files"
+  /usr/bin/grep -qx './Library/Application Support/RemoteMic/Installer/legacy/MiRemoteV2ch.driver/Contents/MacOS/MiRemoteV2ch' "$payload_files"
+  test -x "$scripts_dir/preinstall"
+  test -x "$scripts_dir/postinstall"
+  /bin/zsh -n "$scripts_dir/preinstall"
+  /bin/zsh -n "$scripts_dir/postinstall"
+  python3 - "$scripts_dir/postinstall" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+match = re.search(r"APP_EXECUTABLES=\((.*?)\)", text, re.S)
+if not match:
+    raise SystemExit("APP_EXECUTABLES array not found in staged public postinstall")
+block = match.group(1)
+for forbidden in ("APPLE_REMOTE_AUDIO_HELPER", "APPLE_REMOTE_HCI_BUNDLED_HELPER"):
+    if forbidden in block:
+        raise SystemExit(f"staged public postinstall APP_EXECUTABLES still requires {forbidden}")
+PY
+  /usr/sbin/pkgutil --expand-full "$package_path" "$expanded_full"
+  payload_app="$(/usr/bin/find "$expanded_full" -type d -path '*/Applications/SayAll.app' -print -quit)"
+  payload_driver="$(/usr/bin/find "$expanded_full" -type d -path '*/Library/Application Support/RemoteMic/Installer/MiRemoteV2ch.driver' -print -quit)"
+  payload_legacy_driver="$(/usr/bin/find "$expanded_full" -type d -path '*/Library/Application Support/RemoteMic/Installer/legacy/MiRemoteV2ch.driver' -print -quit)"
+  test -n "$payload_app"
+  test -n "$payload_driver"
+  test -n "$payload_legacy_driver"
+  "$ROOT/scripts/verify-doubao-driver.sh" "$payload_driver" brand
+  "$ROOT/scripts/verify-doubao-driver.sh" "$payload_legacy_driver" legacy
+  test "$(/usr/bin/lipo -archs "$payload_app/Contents/MacOS/RemoteMic")" = "$RELEASE_ARCH"
+  /usr/bin/codesign --verify --deep --strict "$payload_app"
+}
+
 if [[ "$REQUIRE_DEVELOPER_ID_SIGNING" == "1" && "$INSTALLER_SIGNING_IDENTITY" == "-" ]]; then
   print -u2 "Developer ID Installer signing is required"
+  exit 1
+fi
+if [[ "$SAYALL_PRIVATE_PLATFORM_MODE" == "public" && \
+      ( "$REQUIRE_DEVELOPER_ID_SIGNING" == "1" || "$REQUIRE_NOTARIZATION" == "1" ) ]]; then
+  print -u2 "Developer ID signed or notarized releases require Siri Remote helper and cannot omit SiriRemoteComponent.pkg"
   exit 1
 fi
 "$ROOT/scripts/verify-doubao-driver.sh" "$DRIVER" brand
 "$ROOT/scripts/verify-doubao-driver.sh" "$LEGACY_DRIVER" legacy
 "$ROOT/scripts/verify-app.sh" "$APP"
-if [[ ! -x "$APPLE_REMOTE_HCI_SERVICE" ]]; then
+if [[ "$SAYALL_PRIVATE_PLATFORM_MODE" == "public" ]]; then
+  if [[ -x "$APPLE_REMOTE_HCI_SERVICE" ]]; then
+    print -u2 "SAYALL_PRIVATE_PLATFORM_MODE=public cannot package an App bundle containing SayAllAppleRemoteHCIService"
+    exit 1
+  fi
+  INCLUDE_SIRI_REMOTE=0
+  DISTRIBUTION="$ROOT/packaging/doubao-driver/distribution/$RELEASE_VARIANT-public.xml"
+elif [[ -x "$APPLE_REMOTE_HCI_SERVICE" ]]; then
+  INCLUDE_SIRI_REMOTE=1
+  DISTRIBUTION="$ROOT/packaging/doubao-driver/distribution/$RELEASE_VARIANT.xml"
+else
   print -u2 "Siri Remote helper is missing from the release App; configure SAYALL_SIRI_REMOTE_PACKAGE_PATH before building the Installer package"
   exit 1
 fi
-test -f "$APPLE_REMOTE_HCI_PLIST"
-/usr/bin/plutil -lint "$APPLE_REMOTE_HCI_PLIST"
+test -f "$DISTRIBUTION"
+if [[ "$INCLUDE_SIRI_REMOTE" == "1" ]]; then
+  test -f "$APPLE_REMOTE_HCI_PLIST"
+  /usr/bin/plutil -lint "$APPLE_REMOTE_HCI_PLIST"
+fi
 
 move_existing_path_to_trash "$INSTALL_PACKAGE" "${INSTALL_PACKAGE:t}"
 move_existing_path_to_trash "$LEGACY_INSTALL_PACKAGE" "${LEGACY_INSTALL_PACKAGE:t}"
@@ -157,9 +250,12 @@ move_existing_path_to_trash "$UNINSTALL_PACKAGE" "${UNINSTALL_PACKAGE:t}"
 move_existing_path_to_trash "$LEGACY_UNINSTALL_PACKAGE" "${LEGACY_UNINSTALL_PACKAGE:t}"
 /bin/mkdir -p \
   "$PAYLOAD_ROOT/Applications" \
-  "$PAYLOAD_ROOT/Library/Application Support/RemoteMic/Installer" \
-  "$SIRI_REMOTE_PAYLOAD_ROOT/Library/LaunchDaemons" \
-  "$SIRI_REMOTE_PAYLOAD_ROOT/Library/PrivilegedHelperTools"
+  "$PAYLOAD_ROOT/Library/Application Support/RemoteMic/Installer"
+if [[ "$INCLUDE_SIRI_REMOTE" == "1" ]]; then
+  /bin/mkdir -p \
+    "$SIRI_REMOTE_PAYLOAD_ROOT/Library/LaunchDaemons" \
+    "$SIRI_REMOTE_PAYLOAD_ROOT/Library/PrivilegedHelperTools"
+fi
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
   "$APP" "$PAYLOAD_ROOT/Applications/SayAll.app"
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
@@ -170,20 +266,42 @@ move_existing_path_to_trash "$LEGACY_UNINSTALL_PACKAGE" "${LEGACY_UNINSTALL_PACK
   "$PAYLOAD_ROOT/Library/Application Support/RemoteMic/Installer/legacy/MiRemoteV2ch.driver"
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/packaging/doubao-driver/install" "$INSTALL_SCRIPTS"
-/usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
-  "$APPLE_REMOTE_HCI_SERVICE" \
-  "$SIRI_REMOTE_PAYLOAD_ROOT/Library/PrivilegedHelperTools/com.hd838a.SayAll.AppleRemoteHCIService"
-/usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
-  "$APPLE_REMOTE_HCI_PLIST" \
-  "$SIRI_REMOTE_PAYLOAD_ROOT/Library/LaunchDaemons/com.hd838a.SayAll.AppleRemoteHCIService.plist"
-/usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
-  "$ROOT/packaging/doubao-driver/siri-remote/install" "$SIRI_REMOTE_INSTALL_SCRIPTS"
+if [[ "$INCLUDE_SIRI_REMOTE" == "0" ]]; then
+  python3 - "$INSTALL_SCRIPTS/postinstall" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+targets = [
+    '  "$APPLE_REMOTE_AUDIO_HELPER"\n',
+    '  "$APPLE_REMOTE_HCI_BUNDLED_HELPER"\n',
+]
+for target in targets:
+    if target not in text:
+        raise SystemExit(f"expected entry missing from staged postinstall: {target.strip()}")
+    text = text.replace(target, "", 1)
+path.write_text(text, encoding="utf-8")
+PY
+  /bin/chmod 755 "$INSTALL_SCRIPTS/postinstall"
+  /bin/zsh -n "$INSTALL_SCRIPTS/postinstall"
+fi
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
   "$RELEASE_CONFIG_PLIST" "$INSTALL_SCRIPTS/release-variant.plist"
-/usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
-  "$RELEASE_CONFIG_PLIST" "$SIRI_REMOTE_INSTALL_SCRIPTS/release-variant.plist"
 write_package_build_metadata "$INSTALL_SCRIPTS/release-variant.plist"
-write_package_build_metadata "$SIRI_REMOTE_INSTALL_SCRIPTS/release-variant.plist"
+if [[ "$INCLUDE_SIRI_REMOTE" == "1" ]]; then
+  /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
+    "$APPLE_REMOTE_HCI_SERVICE" \
+    "$SIRI_REMOTE_PAYLOAD_ROOT/Library/PrivilegedHelperTools/com.hd838a.SayAll.AppleRemoteHCIService"
+  /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
+    "$APPLE_REMOTE_HCI_PLIST" \
+    "$SIRI_REMOTE_PAYLOAD_ROOT/Library/LaunchDaemons/com.hd838a.SayAll.AppleRemoteHCIService.plist"
+  /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
+    "$ROOT/packaging/doubao-driver/siri-remote/install" "$SIRI_REMOTE_INSTALL_SCRIPTS"
+  /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
+    "$RELEASE_CONFIG_PLIST" "$SIRI_REMOTE_INSTALL_SCRIPTS/release-variant.plist"
+  write_package_build_metadata "$SIRI_REMOTE_INSTALL_SCRIPTS/release-variant.plist"
+fi
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
   "$ROOT/packaging/doubao-driver/uninstall" "$UNINSTALL_SCRIPTS"
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl \
@@ -240,6 +358,7 @@ run_release_stage installer-component-pkgbuild "$RELEASE_PKGBUILD_TIMEOUT_SECOND
   --ownership recommended \
   "$INSTALL_COMPONENT_PACKAGE"
 
+if [[ "$INCLUDE_SIRI_REMOTE" == "1" ]]; then
 run_release_stage siri-remote-component-pkgbuild "$RELEASE_PKGBUILD_TIMEOUT_SECONDS" \
   /usr/bin/pkgbuild \
   --root "$SIRI_REMOTE_PAYLOAD_ROOT" \
@@ -249,6 +368,8 @@ run_release_stage siri-remote-component-pkgbuild "$RELEASE_PKGBUILD_TIMEOUT_SECO
   --install-location / \
   --ownership recommended \
   "$SIRI_REMOTE_COMPONENT_PACKAGE"
+
+fi
 
 run_release_stage installer-productbuild "$RELEASE_PRODUCTBUILD_TIMEOUT_SECONDS" \
   /usr/bin/productbuild \
@@ -289,8 +410,19 @@ else
   /bin/mv "$UNSIGNED_UNINSTALL_PACKAGE" "$UNINSTALL_PACKAGE"
 fi
 
-"$ROOT/scripts/verify-doubao-driver-pkg.sh" "$INSTALL_PACKAGE" install
+if [[ "$INCLUDE_SIRI_REMOTE" == "1" ]]; then
+  "$ROOT/scripts/verify-doubao-driver-pkg.sh" "$INSTALL_PACKAGE" install
+else
+  verify_public_install_package "$INSTALL_PACKAGE"
+fi
 "$ROOT/scripts/verify-doubao-driver-pkg.sh" "$UNINSTALL_PACKAGE" uninstall
+
+if [[ "$INCLUDE_SIRI_REMOTE" == "0" && "$INSTALLER_SIGNING_IDENTITY" == "-" ]]; then
+  PUBLIC_UNSIGNED_INSTALL_PACKAGE="$OUTPUT_DIR/${RELEASE_INSTALL_PACKAGE_NAME%.pkg}-unsigned.pkg"
+  move_existing_path_to_trash "$PUBLIC_UNSIGNED_INSTALL_PACKAGE" "${PUBLIC_UNSIGNED_INSTALL_PACKAGE:t}"
+  /bin/cp -f "$INSTALL_PACKAGE" "$PUBLIC_UNSIGNED_INSTALL_PACKAGE"
+  print "Built: $PUBLIC_UNSIGNED_INSTALL_PACKAGE"
+fi
 
 print "Built: $INSTALL_PACKAGE"
 print "Built: $UNINSTALL_PACKAGE"

@@ -279,6 +279,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     private var statusMenuOperationID: UInt = 0
     private var activeStatusMenuOperation: (id: UInt, startedAt: TimeInterval, menu: NSMenu)?
     private var settingsWindowController: NSWindowController?
+    private var popoverController: RemoteControlPopoverController?
     private var isSettingsWindowOpen = false
     private var subscriptions = Set<AnyCancellable>()
     private var terminationSignalSources: [DispatchSourceSignal] = []
@@ -306,6 +307,17 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         updaterDelegate: self,
         userDriverDelegate: self
     )
+
+    private var isPublicBuild: Bool {
+        let channel = (Bundle.main.object(forInfoDictionaryKey: "SayAllBuildChannel") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return channel != "release"
+    }
+
+    private var shouldEnableAutomaticUpdateChecks: Bool {
+        !isPublicBuild
+    }
 
     private let connectionItem = NSMenuItem()
     private let audioItem = NSMenuItem()
@@ -401,8 +413,14 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                if shouldOpenPermissionRepair {
+                if !self.model.settings.isOnboardingComplete {
+                    self.showSettingsWindow()
+                } else if shouldOpenPermissionRepair {
                     self.showSettingsWindow(initialSection: .about)
+                } else if !baseLaunchDecision {
+                    self.showSettingsWindow()
+                } else if let button = self.statusItem?.button {
+                    self.ensurePopoverController().showPopover(relativeTo: button, reason: "launch")
                 } else {
                     self.showSettingsWindow()
                 }
@@ -424,6 +442,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         model.privateFeature.hideHUDImmediately()
         model.stop()
         actionFeedbackWindow.stop()
+        popoverController?.tearDown(reason: "terminate")
+        popoverController = nil
+        RecordingLimitHUDController.shared.hide(reason: "terminate")
         FnKeyDiagnostics.logSnapshot(
             source: "terminate_end",
             voiceKeyMode: model.settings.voiceKeyMode.rawValue,
@@ -458,12 +479,21 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
-        showSettingsWindow()
+        let decision: String
+        if model.settings.isOnboardingComplete,
+           !isSettingsWindowOpen,
+           let button = statusItem?.button {
+            ensurePopoverController().showOrActivate(relativeTo: button, reason: "application_reopen")
+            decision = "open_popover"
+        } else {
+            showSettingsWindow()
+            decision = "open_settings"
+        }
         AppLogger.shared.write(
             "UI ENTRY_POINT phase=completed result=passed source=application_reopen " +
                 "show_dock=\(model.settings.showDockIcon) " +
                 "show_status_bar=\(model.settings.showStatusBarIcon) " +
-                "decision=open_settings"
+                "decision=\(decision)"
         )
         return true
     }
@@ -609,6 +639,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        if menu === statusMenu {
+            statusItem?.menu = nil
+        }
         guard let operation = activeStatusMenuOperation, menu === operation.menu else { return }
         finishStatusMenuOperation(result: "closed", reason: "menu_did_close")
     }
@@ -622,6 +655,11 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(handleStatusItemClick(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
 
         connectionItem.isEnabled = false
         audioItem.isEnabled = false
@@ -645,6 +683,8 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     @discardableResult
     private func removeStatusItem() -> Bool {
         guard let statusItem else { return false }
+        popoverController?.closePopoverIfShown(reason: "status_item_hidden")
+        popoverController?.clearAnchorButton()
         finishStatusMenuOperation(result: "cancelled", reason: "status_item_hidden")
         stopStatusItemWarningBlinking()
         statusMenu?.removeItem(connectionItem)
@@ -702,8 +742,90 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         menu.addItem(.separator())
         menu.addItem(menuItem("common.action.quit", action: #selector(quit)))
         statusMenu = menu
-        statusItem?.menu = menu
+        statusItem?.menu = nil
         refreshMenuStatus()
+    }
+
+    @objc private func handleStatusItemClick(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        let isContextClick = event?.type == .rightMouseUp
+            || event?.type == .rightMouseDown
+            || (event?.modifierFlags.contains(.control) == true)
+        if isContextClick {
+            presentStatusMenu()
+            return
+        }
+        ensurePopoverController().toggle(relativeTo: sender)
+    }
+
+    private func presentStatusMenu() {
+        guard let statusItem, let statusMenu else { return }
+        popoverController?.closePopoverIfShown(reason: "status_menu_opened")
+        statusItem.menu = statusMenu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    private func ensurePopoverController() -> RemoteControlPopoverController {
+        if let popoverController {
+            return popoverController
+        }
+        let actions = RemoteControlPopoverActions(
+            reconnect: { [weak self] in
+                self?.reconnect()
+            },
+            openFullSettings: { [weak self] in
+                self?.showSettingsFromStatusMenu()
+            },
+            openMappingSettings: { [weak self] in
+                self?.showSettingsWindow(initialSection: .mapping)
+            },
+            openPermissionsSettings: { [weak self] in
+                self?.showSettingsWindow(initialSection: .about)
+            },
+            openDoubaoSetup: { [weak self] in
+                guard let self else { return }
+                self.popoverController?.closePopoverIfShown(reason: "doubao_setup")
+                self.model.openDoubaoDriverInstructions(using: self.localization)
+            },
+            refreshAudioDevices: { [weak self] in
+                self?.model.refreshAudioDevices()
+            },
+            sendTestTone: { [weak self] in
+                self?.model.sendTestTone()
+            },
+            toggleMacMicrophone: { [weak self] in
+                self?.toggleMacMicrophone()
+            },
+            openOnboarding: { [weak self] in
+                guard let self else { return }
+                self.popoverController?.closePopoverIfShown(reason: "onboarding_opened")
+                if self.model.settings.isOnboardingComplete {
+                    self.model.settings.restartOnboarding()
+                }
+                self.showSettingsWindow()
+            },
+            openLogFolder: { [weak self] in
+                self?.showLog()
+            },
+            selectLanguage: { [weak self] language in
+                self?.localization.select(language)
+            },
+            toggleDockIcon: { [weak self] in
+                guard let self else { return }
+                self.setDockIconVisible(!self.model.settings.showDockIcon)
+            },
+            quit: { [weak self] in
+                self?.quit()
+            }
+        )
+        let controller = RemoteControlPopoverController(
+            model: model,
+            localization: localization,
+            actions: actions
+        )
+        popoverController = controller
+        return controller
     }
 
     private func configureApplicationMenu() {
@@ -1002,6 +1124,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                 if self.statusItem != nil {
                     self.rebuildStatusMenu()
                 }
+                self.popoverController?.refreshPreferredContentSizeIfVisible()
                 self.updateInformation.reloadReleaseNotes(
                     localeIdentifier: self.localization.locale.identifier
                 )
@@ -1069,9 +1192,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                 let policy = UpdateCheckPolicy(checksForPreReleaseUpdates: isEnabled)
                 if updaterStarted {
                     updaterController.updater.automaticallyChecksForUpdates =
-                        policy.allowsBackgroundUpdatePrompts
+                        shouldEnableAutomaticUpdateChecks && policy.allowsBackgroundUpdatePrompts
                 }
-                if policy.startsUpdaterAutomatically {
+                if shouldEnableAutomaticUpdateChecks, policy.startsUpdaterAutomatically {
                     startUpdaterIfNeeded()
                     updaterController.updater.resetUpdateCycleAfterShortDelay()
                     refreshUpdateInformation()
@@ -1099,6 +1222,12 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func configureUpdater() {
+        guard shouldEnableAutomaticUpdateChecks else {
+            AppLogger.shared.write(
+                "UPDATE CHECK phase=skipped result=disabled reason=public_build_channel"
+            )
+            return
+        }
         let checksForPreReleaseUpdates = model.settings.checksForPreReleaseUpdates
         guard checksForPreReleaseUpdates else {
             startUpdaterIfNeeded()
@@ -1109,6 +1238,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     private func startUpdaterIfNeeded() {
         guard !updaterStarted else { return }
         updaterController.updater.automaticallyChecksForUpdates =
+            shouldEnableAutomaticUpdateChecks &&
             UpdateCheckPolicy(
                 checksForPreReleaseUpdates: model.settings.checksForPreReleaseUpdates
             ).allowsBackgroundUpdatePrompts
@@ -1292,10 +1422,16 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func showSettingsWindow(initialSection: SettingsSection? = nil) {
+        popoverController?.closePopoverIfShown(reason: "settings_opened")
+        if model.settings.isOnboardingComplete {
+            model.ensureTranscriptAndRecordingArchivesLoaded()
+        }
         if settingsWindowController == nil {
             settingsWindowController = makeSettingsWindowController(
                 initialSettingsSection: initialSection
             )
+        } else if let initialSection, model.settings.isOnboardingComplete {
+            settingsNavigation.request(section: initialSection)
         }
         guard let windowController = settingsWindowController,
               let window = windowController.window else { return }
@@ -1367,7 +1503,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         window.minSize = frameSize
         window.setContentSize(contentRect.size)
         window.setFrameAutosaveName("RemoteMicSettings")
-        window.center()
+        if !window.setFrameUsingName("RemoteMicSettings") {
+            window.center()
+        }
         return NSWindowController(window: window)
     }
 
@@ -1378,6 +1516,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         model.macroFeature.setEditorActive(false)
         isSettingsWindowOpen = false
         updateDockActivationPolicy(source: "window_close")
+        window.delegate = nil
+        window.contentViewController = nil
+        settingsWindowController = nil
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
@@ -1434,6 +1575,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func refreshUpdateInformation() {
+        guard shouldEnableAutomaticUpdateChecks else { return }
         performUpdateCheck(.information)
     }
 
@@ -1659,6 +1801,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     @objc private func closeKeyWindow() {
+        if popoverController?.closePopoverIfKeyWindow() == true {
+            return
+        }
         NSApp.keyWindow?.performClose(nil)
     }
 

@@ -9776,7 +9776,7 @@ private struct RemoteCatalogPhoto: View {
     var body: some View {
         Group {
             if let url = Bundle.main.url(forResource: resourceName, withExtension: "png"),
-               let photo = NSImage(contentsOf: url) {
+               let photo = ImageResourceCache.image(at: url) {
                 Image(nsImage: photo)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
