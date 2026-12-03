@@ -2,6 +2,8 @@ name: Self-Hosted Unsigned Auto-Update Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*.*.*"
   workflow_dispatch:
@@ -32,23 +34,16 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Ensure macOS build tools
-        run: |
-          command -v rg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep
-
       - name: Resolve release metadata and Sparkle EdDSA public key
         id: meta
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
           SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
           CONFIGURED_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
         run: |
           set -euo pipefail
-          if [[ -z "${SPARKLE_PRIVATE_ED_KEY:-}" ]]; then
-            echo "Missing required repository secret SPARKLE_PRIVATE_ED_KEY (base64 32-byte Ed25519 seed)" >&2
-            exit 1
-          fi
           version="$(plutil -extract CFBundleShortVersionString raw -o - Resources/Info.plist)"
           build="$(plutil -extract CFBundleVersion raw -o - Resources/Info.plist)"
           if [[ -n "${INPUT_TAG:-}" ]]; then
@@ -60,6 +55,24 @@ jobs:
           fi
           if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid release tag: $tag" >&2
+            exit 1
+          fi
+          should_publish="true"
+          if [[ "${GITHUB_EVENT_NAME:-}" == "push" && "${GITHUB_REF_TYPE:-}" == "branch" ]]; then
+            existing_assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            if printf '%s\n' "$existing_assets" | grep -Fxq "SayAll-${version}-${build}.zip" && \
+               printf '%s\n' "$existing_assets" | grep -Fxq "SayAll-${version}-${build}-Intel.zip" && \
+               printf '%s\n' "$existing_assets" | grep -Fxq "appcast.xml"; then
+              should_publish="false"
+              echo "Release $tag already contains SayAll-${version}-${build}; skipping automatic publish."
+            fi
+          fi
+          if [[ "$should_publish" != "true" ]]; then
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "${SPARKLE_PRIVATE_ED_KEY:-}" ]]; then
+            echo "Missing required repository secret SPARKLE_PRIVATE_ED_KEY (base64 32-byte Ed25519 seed)" >&2
             exit 1
           fi
           public_ed_key="$(printf '%s' "$SPARKLE_PRIVATE_ED_KEY" | swift -e '
@@ -83,6 +96,7 @@ jobs:
             prerelease="true"
           fi
           {
+            echo "should_publish=true"
             echo "version=$version"
             echo "build=$build"
             echo "tag=$tag"
@@ -93,7 +107,13 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Release target: tag=$tag version=$version build=$build prerelease=$prerelease"
 
+      - name: Ensure macOS build tools
+        if: steps.meta.outputs.should_publish == 'true'
+        run: |
+          command -v rg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep
+
       - name: Build Apple Silicon ad-hoc app
+        if: steps.meta.outputs.should_publish == 'true'
         env:
           RELEASE_VARIANT: apple-silicon
           SAYALL_PRIVATE_PLATFORM_MODE: public
@@ -113,6 +133,7 @@ jobs:
             "release-assets/SayAll-${VERSION}-${BUILD}.zip"
 
       - name: Build Intel ad-hoc app
+        if: steps.meta.outputs.should_publish == 'true'
         env:
           RELEASE_VARIANT: intel
           SAYALL_PRIVATE_PLATFORM_MODE: public
@@ -132,6 +153,7 @@ jobs:
             "release-assets/SayAll-${VERSION}-${BUILD}-Intel.zip"
 
       - name: Sign archives with Sparkle EdDSA and generate appcasts
+        if: steps.meta.outputs.should_publish == 'true'
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           BUILD: ${{ steps.meta.outputs.build }}
@@ -267,6 +289,7 @@ jobs:
           PY
 
       - name: Publish GitHub Release
+        if: steps.meta.outputs.should_publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
