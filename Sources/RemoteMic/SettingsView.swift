@@ -3052,7 +3052,7 @@ struct SettingsView: View {
         let palette = themePalette
         return Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12))
                 .foregroundStyle(palette.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
