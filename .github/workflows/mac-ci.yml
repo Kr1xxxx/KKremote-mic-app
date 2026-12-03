@@ -125,12 +125,18 @@ jobs:
 
       - name: Run documentation checks
         if: needs.classify_changes.outputs.docs_only == 'true' && steps.reusable_proof.outputs.reuse != 'true'
+        env:
+          DOCS_DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           # 删除的文件不会存在于工作区：用 --diff-filter=d 排除它们，否则任何删除
           # .md 或 Screenshots 的文档 PR 都会在这一步必然失败。
-          for file in $(git diff --diff-filter=d --name-only HEAD^ HEAD -- '*.md' 'Screenshots/*'); do
+          diff_range="HEAD^..HEAD"
+          if [[ -n "$DOCS_DIFF_BASE" && "$DOCS_DIFF_BASE" != "0000000000000000000000000000000000000000" ]]; then
+            diff_range="$DOCS_DIFF_BASE...HEAD"
+          fi
+          while IFS= read -r -d '' file; do
             test -f "$file"
-          done
+          done < <(git -c core.quotePath=false diff --diff-filter=d --name-only -z "$diff_range" -- '*.md' 'Screenshots/*')
           echo "Documentation-only change passed."
 
       - name: Run release metadata checks
