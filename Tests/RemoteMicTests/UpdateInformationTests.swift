@@ -178,6 +178,26 @@ struct UpdateInformationTests {
         }
     }
 
+    @Test func selfHostedGitHubReleaseFeedSelectionAcceptsForkFeeds() {
+        let armSelection = UpdateFeedSelection(
+            stableFeedURLString: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast.xml"
+        )
+        #expect(armSelection.appcastAssetName == "appcast.xml")
+        #expect(armSelection.feedURLString(checksForPreReleaseUpdates: false)
+            == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast.xml")
+        #expect(armSelection.feedURLString(checksForPreReleaseUpdates: true)
+            == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast.xml")
+
+        let intelSelection = UpdateFeedSelection(
+            stableFeedURLString: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast-intel.xml"
+        )
+        #expect(intelSelection.appcastAssetName == "appcast-intel.xml")
+        #expect(intelSelection.feedURLString(checksForPreReleaseUpdates: false)
+            == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast-intel.xml")
+        #expect(intelSelection.feedURLString(checksForPreReleaseUpdates: true)
+            == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast-intel.xml")
+    }
+
     @Test func updateVersionComparisonTreatsEqualAndOlderVersionsAsNotNewer() {
         #expect(!UpdateVersion.isNewer("v1.8.3", than: "1.8.19"))
         #expect(!UpdateVersion.isNewer("1.8.19", than: "1.8.19"))

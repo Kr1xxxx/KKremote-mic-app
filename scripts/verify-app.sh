@@ -312,7 +312,8 @@ if [[ "$SAYALL_BUILD_CHANNEL" == "local" || "$SAYALL_BUILD_CHANNEL" == "release"
   REQUIRE_DIAGNOSTIC_SERVICE=1
 fi
 test -n "$(plutil -extract NSBluetoothAlwaysUsageDescription raw -o - "$PLIST")"
-test "$(plutil -extract SUFeedURL raw -o - "$PLIST")" = "$RELEASE_FEED_URL"
+EXPECTED_SU_FEED_URL="${SAYALL_UPDATE_FEED_URL:-$RELEASE_FEED_URL}"
+test "$(plutil -extract SUFeedURL raw -o - "$PLIST")" = "$EXPECTED_SU_FEED_URL"
 test "$(plutil -extract SUEnableAutomaticChecks raw -o - "$PLIST")" = "true"
 test "$(plutil -extract SUScheduledCheckInterval raw -o - "$PLIST")" = "86400"
 test "$(plutil -extract SUAutomaticallyUpdate raw -o - "$PLIST")" = "false"
