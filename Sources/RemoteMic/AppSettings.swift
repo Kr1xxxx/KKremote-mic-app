@@ -1301,7 +1301,7 @@ final class AppSettings: ObservableObject {
         ) ?? .system
         appIconIdentifier = AppIconIdentifier(
             rawValue: defaults.string(forKey: Keys.appIconIdentifier)
-                ?? AppIconIdentifier.facetedDuck.rawValue
+                ?? AppBrandIdentity.current.defaultAppIconIdentifier.rawValue
         )
         showDockIcon = defaults.object(forKey: Keys.showDockIcon) == nil
             ? true

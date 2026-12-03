@@ -350,6 +350,89 @@ struct RemoteSilhouetteIcon: View {
     }
 }
 
+struct MIsayBrandMark: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let tileGradient = Gradient(
+            colors: isDark
+                ? [Color(red: 0.19, green: 0.22, blue: 0.28), Color(red: 0.10, green: 0.12, blue: 0.16)]
+                : [Color(red: 0.16, green: 0.19, blue: 0.25), Color(red: 0.08, green: 0.10, blue: 0.14)]
+        )
+        let borderColor = isDark
+            ? Color.white.opacity(0.18)
+            : Color.black.opacity(0.16)
+        let archColor = Color.white.opacity(0.95)
+        let accentBlue = Color(red: 0.23, green: 0.51, blue: 0.96)
+        let accentSky = Color(red: 0.49, green: 0.83, blue: 0.99)
+
+        Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size)
+            let tilePath = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 6.5)
+            context.fill(tilePath, with: .linearGradient(tileGradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            context.stroke(tilePath, with: .color(borderColor), lineWidth: 0.8)
+
+            let scale = size.width / 36.0
+            var mPath = Path()
+            mPath.move(to: CGPoint(x: 8.6 * scale, y: 26.2 * scale))
+            mPath.addLine(to: CGPoint(x: 8.6 * scale, y: 14.2 * scale))
+            mPath.addCurve(
+                to: CGPoint(x: 12.1 * scale, y: 12.8 * scale),
+                control1: CGPoint(x: 8.6 * scale, y: 12.2 * scale),
+                control2: CGPoint(x: 10.8 * scale, y: 11.4 * scale)
+            )
+            mPath.addLine(to: CGPoint(x: 18.0 * scale, y: 18.9 * scale))
+            mPath.addLine(to: CGPoint(x: 23.9 * scale, y: 12.8 * scale))
+            mPath.addCurve(
+                to: CGPoint(x: 27.4 * scale, y: 14.2 * scale),
+                control1: CGPoint(x: 25.2 * scale, y: 11.4 * scale),
+                control2: CGPoint(x: 27.4 * scale, y: 12.2 * scale)
+            )
+            mPath.addLine(to: CGPoint(x: 27.4 * scale, y: 26.2 * scale))
+
+            context.stroke(
+                mPath,
+                with: .color(archColor),
+                style: StrokeStyle(lineWidth: 3.2 * scale, lineCap: .round, lineJoin: .round)
+            )
+
+            let pillRect = CGRect(
+                x: 16.35 * scale,
+                y: 21.8 * scale,
+                width: 3.3 * scale,
+                height: 6.0 * scale
+            )
+            context.fill(
+                Path(roundedRect: pillRect, cornerRadius: 1.65 * scale),
+                with: .linearGradient(
+                    Gradient(colors: [accentSky, accentBlue]),
+                    startPoint: CGPoint(x: pillRect.midX, y: pillRect.minY),
+                    endPoint: CGPoint(x: pillRect.midX, y: pillRect.maxY)
+                )
+            )
+
+            let dotRect = CGRect(
+                x: 15.8 * scale,
+                y: 7.4 * scale,
+                width: 4.4 * scale,
+                height: 4.4 * scale
+            )
+            context.fill(
+                Path(ellipseIn: dotRect),
+                with: .radialGradient(
+                    Gradient(colors: [accentSky, accentBlue]),
+                    center: CGPoint(x: dotRect.midX - 0.4 * scale, y: dotRect.midY - 0.4 * scale),
+                    startRadius: 0,
+                    endRadius: 2.6 * scale
+                )
+            )
+        }
+        .frame(width: 26, height: 26)
+        .accessibilityHidden(true)
+    }
+}
+
 struct PopoverGroupedCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     private let content: Content

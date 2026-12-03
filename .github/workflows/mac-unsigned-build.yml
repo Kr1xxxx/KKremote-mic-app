@@ -164,7 +164,7 @@ jobs:
           SAYALL_PRIVATE_PLATFORM_MODE=public swift test --disable-keychain --skip-build --filter BuildSigningTests --skip releaseControlPlaneFixtureHasExecutableRegressionCoverage
           SKIP_SWIFT_PACKAGE_BUILD=1 ./scripts/test.sh
 
-      - name: Build and verify ad-hoc public SayAll.app
+      - name: Build and verify base public app & rebrand isolated MIsay.app
         shell: /bin/zsh -eo pipefail {0}
         run: |
           set -euo pipefail
@@ -181,22 +181,167 @@ jobs:
           test "$(plutil -extract SayAllBuildChannel raw -o - "$OUTPUT_DIR/SayAll.app/Contents/Info.plist")" = public
           test "$(plutil -extract SayAllPrivateArtifactsIncluded raw -o - "$OUTPUT_DIR/SayAll.app/Contents/Info.plist")" = false
 
-      - name: Build and verify ad-hoc Doubao USB virtual mic driver
+          # Assemble 100% independent MIsay.app (zero Bundle ID / executable / icon / storage overlap with SayAll.app)
+          MISAY_APP="$OUTPUT_DIR/MIsay.app"
+          rm -rf "$MISAY_APP"
+          ditto "$OUTPUT_DIR/SayAll.app" "$MISAY_APP"
+
+          # Rename executable RemoteMic -> MIsay
+          mv "$MISAY_APP/Contents/MacOS/RemoteMic" "$MISAY_APP/Contents/MacOS/MIsay"
+          chmod 755 "$MISAY_APP/Contents/MacOS/MIsay"
+
+          # Update Info.plist for complete side-by-side isolation from SayAll
+          MISAY_PLIST="$MISAY_APP/Contents/Info.plist"
+          plutil -replace CFBundleExecutable -string "MIsay" "$MISAY_PLIST"
+          plutil -replace CFBundleIdentifier -string "com.misay.app" "$MISAY_PLIST"
+          plutil -replace CFBundleDisplayName -string "MIsay" "$MISAY_PLIST"
+          plutil -replace CFBundleName -string "MIsay" "$MISAY_PLIST"
+          plutil -remove MIsayBrandMode "$MISAY_PLIST" 2>/dev/null || true
+          plutil -insert MIsayBrandMode -string "misay" "$MISAY_PLIST"
+          python3 - "$MISAY_PLIST" << 'PY_PLIST'
+          import plistlib, sys
+          path = sys.argv[1]
+          with open(path, "rb") as f:
+              data = plistlib.load(f)
+          for url_type in data.get("CFBundleURLTypes", []):
+              url_type["CFBundleURLName"] = "com.misay.app"
+              url_type["CFBundleURLSchemes"] = ["misay"]
+          for doc in data.get("CFBundleDocumentTypes", []):
+              doc["CFBundleTypeName"] = "MIsay Configuration"
+              if "LSItemContentTypes" in doc:
+                  doc["LSItemContentTypes"] = ["com.misay.app.config"]
+          for ut in data.get("UTExportedTypeDeclarations", []):
+              ut["UTTypeIdentifier"] = "com.misay.app.config"
+              ut["UTTypeDescription"] = "MIsay Configuration"
+              tag_spec = ut.get("UTTypeTagSpecification", {})
+              if "public.filename-extension" in tag_spec:
+                  tag_spec["public.filename-extension"] = ["misay"]
+          if isinstance(data.get("NSLocalNetworkUsageDescription"), str):
+              data["NSLocalNetworkUsageDescription"] = data["NSLocalNetworkUsageDescription"].replace("SayAll", "MIsay")
+          with open(path, "wb") as f:
+              plistlib.dump(data, f, fmt=plistlib.FMT_XML)
+          PY_PLIST
+
+          # Update localized display names, TCC descriptions, and app.name inside MIsay.app bundle
+          for lproj in en.lproj zh-Hans.lproj; do
+            python3 - "$MISAY_APP/Contents/Resources/$lproj/InfoPlist.strings" << 'PY_INFO_L10N'
+          import sys
+          p = sys.argv[1]
+          text = open(p, "r", encoding="utf-8").read()
+          text = text.replace("无线麦 SayAll", "MIsay").replace("SayAll", "MIsay")
+          open(p, "w", encoding="utf-8").write(text)
+          PY_INFO_L10N
+            python3 - "$MISAY_APP/Contents/Resources/$lproj/Localizable.strings" << 'PY_L10N'
+          import re, sys
+          p = sys.argv[1]
+          text = open(p, "r", encoding="utf-8").read()
+          text = re.sub(r'^"app\.name"\s*=\s*"[^"]*";$', '"app.name" = "MIsay";', text, flags=re.M)
+          open(p, "w", encoding="utf-8").write(text)
+          PY_L10N
+          done
+
+          # Generate full multi-resolution AppIcon.icns from Resources/MIsay/AppIcon.png
+          ICONSET_DIR="$RUNNER_TEMP/MIsayAppIcon.iconset"
+          rm -rf "$ICONSET_DIR"
+          mkdir -p "$ICONSET_DIR"
+          MISAY_MASTER_PNG="$ROOT/Resources/MIsay/AppIcon.png"
+          for sz in 16 32 128 256 512; do
+            sips -z "$sz" "$sz" "$MISAY_MASTER_PNG" --out "$ICONSET_DIR/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z "$sz2" "$sz2" "$MISAY_MASTER_PNG" --out "$ICONSET_DIR/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$ICONSET_DIR" -o "$MISAY_APP/Contents/Resources/AppIcon.icns"
+          mkdir -p "$MISAY_APP/Contents/Resources/AppIcons"
+          cp -f "$MISAY_MASTER_PNG" "$MISAY_APP/Contents/Resources/AppIcons/standard.png"
+          rm -f "$MISAY_APP/Contents/Resources/AppIcons/faceted-duck.png"
+
+          # Install custom MIsay menu bar template icons (Idle & Active)
+          for icon_name in \
+            StatusIconTemplate.png \
+            StatusIconTemplate@2x.png \
+            StatusIconActiveTemplate.png \
+            StatusIconActiveTemplate@2x.png; do
+            cp -f "$ROOT/Resources/MIsay/$icon_name" "$MISAY_APP/Contents/Resources/$icon_name"
+          done
+
+          # Re-sign MIsay.app cleanly with ad-hoc signature (inside-out for Sparkle + helpers)
+          SPARKLE_B="$MISAY_APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+          for inner in \
+            "$SPARKLE_B/XPCServices/Downloader.xpc" \
+            "$SPARKLE_B/XPCServices/Installer.xpc" \
+            "$SPARKLE_B/Updater.app" \
+            "$SPARKLE_B/Autoupdate" \
+            "$MISAY_APP/Contents/Frameworks/Sparkle.framework"; do
+            if [[ -e "$inner" ]]; then
+              codesign --force --sign - --timestamp=none "$inner"
+            fi
+          done
+          if [[ -e "$MISAY_APP/Contents/Helpers/SayAllMCP" ]]; then
+            codesign --force --sign - --timestamp=none "$MISAY_APP/Contents/Helpers/SayAllMCP"
+          fi
+          codesign --force --sign - --timestamp=none "$MISAY_APP"
+          codesign --verify --deep --strict "$MISAY_APP"
+
+          # Hard verification of MIsay isolation
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$MISAY_PLIST")" = "com.misay.app"
+          test "$(plutil -extract CFBundleDisplayName raw -o - "$MISAY_PLIST")" = "MIsay"
+          test "$(plutil -extract CFBundleExecutable raw -o - "$MISAY_PLIST")" = "MIsay"
+          test "$(plutil -extract MIsayBrandMode raw -o - "$MISAY_PLIST")" = "misay"
+          test "$(plutil -extract SayAllBuildChannel raw -o - "$MISAY_PLIST")" = "public"
+          ! grep -Fq "com.hd838a.RemoteMic" "$MISAY_PLIST"
+          print "MISAY APP VERIFY PASS"
+
+      - name: Build and verify independent MIsayV2ch USB virtual mic driver
         shell: /bin/zsh -eo pipefail {0}
         run: |
           set -euo pipefail
           ROOT="$PWD"
           source "$ROOT/scripts/release-variant.sh"
           OUTPUT_DIR="$RELEASE_OUTPUT_DIR"
-          CODE_SIGN_IDENTITY="-" \
-          RELEASE_VARIANT="$RELEASE_VARIANT" \
-            ./scripts/build-doubao-driver.sh
-          RELEASE_VARIANT="$RELEASE_VARIANT" \
-            ./scripts/verify-doubao-driver.sh "$OUTPUT_DIR/MiRemoteV2ch.driver" brand
-          RELEASE_VARIANT="$RELEASE_VARIANT" \
-            ./scripts/verify-doubao-driver.sh "$OUTPUT_DIR/legacy/MiRemoteV2ch.driver" legacy
+          BLACKHOLE_TAG="v0.7.1"
+          BLACKHOLE_COMMIT="e2b22aaaba4e507a097131704bf96dabc004d9cf"
+          WORK_ROOT="$RUNNER_TEMP/misay-driver-build"
+          SOURCE_ROOT="$WORK_ROOT/BlackHole"
+          PATCH="$ROOT/third_party/blackhole/blackhole-misay-usb.patch"
+          DRIVER_OUT="$OUTPUT_DIR/MIsayV2ch.driver"
 
-      - name: Package unsigned public installer PKG, DMG, ZIP, and checksums
+          rm -rf "$WORK_ROOT" "$DRIVER_OUT"
+          mkdir -p "$WORK_ROOT" "$OUTPUT_DIR"
+          git clone --depth 1 --branch "$BLACKHOLE_TAG" \
+            https://github.com/ExistentialAudio/BlackHole.git "$SOURCE_ROOT"
+          test "$(git -C "$SOURCE_ROOT" rev-parse HEAD)" = "$BLACKHOLE_COMMIT"
+          git -C "$SOURCE_ROOT" apply --check "$PATCH"
+          git -C "$SOURCE_ROOT" apply "$PATCH"
+
+          DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS kDriver_Name=\"MIsayV\" kDevice_Name=\"MIsay\" kPlugIn_BundleID=\"com.misay.MIsayV2ch\" kNumber_Of_Channels=2'
+          xcodebuild \
+            -project "$SOURCE_ROOT/BlackHole.xcodeproj" \
+            -target BlackHole \
+            -configuration Release \
+            -sdk macosx \
+            ARCHS="$RELEASE_ARCH" \
+            ONLY_ACTIVE_ARCH=NO \
+            MACOSX_DEPLOYMENT_TARGET="$RELEASE_MIN_SYSTEM_VERSION" \
+            CODE_SIGNING_ALLOWED=NO \
+            PRODUCT_NAME="MIsayV2ch" \
+            PRODUCT_BUNDLE_IDENTIFIER="com.misay.MIsayV2ch" \
+            GCC_PREPROCESSOR_DEFINITIONS="$DEFINITIONS" \
+            build
+
+          ditto --norsrc --noextattr --noqtn --noacl \
+            "$SOURCE_ROOT/build/Release/MIsayV2ch.driver" "$DRIVER_OUT"
+          /usr/bin/strip -S "$DRIVER_OUT/Contents/MacOS/MIsayV2ch"
+          codesign --force --deep --sign - --timestamp=none "$DRIVER_OUT"
+          codesign --verify --deep --strict "$DRIVER_OUT"
+
+          # Hard verification of MIsay driver isolation
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$DRIVER_OUT/Contents/Info.plist")" = "com.misay.MIsayV2ch"
+          grep -Fq "8f4c2b1e-7d39-4a62-9e51-3b8d1c7f4a90" "$DRIVER_OUT/Contents/Info.plist"
+          ! grep -Fq "4a91361d-19af-4ba0-a87a-0a6242ed6ae4" "$DRIVER_OUT/Contents/Info.plist"
+          test "$(lipo -archs "$DRIVER_OUT/Contents/MacOS/MIsayV2ch")" = "$RELEASE_ARCH"
+          print "MISAY DRIVER VERIFY PASS"
+
+      - name: Package isolated unsigned MIsay PKG, DMG, ZIP, and checksums
         shell: /bin/zsh -eo pipefail {0}
         run: |
           set -euo pipefail
@@ -205,109 +350,243 @@ jobs:
           OUTPUT_DIR="$RELEASE_OUTPUT_DIR"
           VERSION="$(plutil -extract CFBundleShortVersionString raw -o - Resources/Info.plist)"
           BUILD="$(plutil -extract CFBundleVersion raw -o - Resources/Info.plist)"
-          DMG_BASENAME="SayAll-$VERSION-$BUILD$RELEASE_ASSET_SUFFIX-unsigned.dmg"
+          DMG_BASENAME="MIsay-$VERSION-$BUILD$RELEASE_ASSET_SUFFIX-unsigned.dmg"
+          INSTALL_PKG_NAME="Install MIsay-unsigned.pkg"
+          UNINSTALL_PKG_NAME="Uninstall MIsay.pkg"
 
-          SAYALL_PRIVATE_PLATFORM_MODE=public \
-          CODE_SIGN_IDENTITY="-" \
-          INSTALLER_SIGNING_IDENTITY="-" \
-          REQUIRE_DEVELOPER_ID_SIGNING=0 \
-          RELEASE_VARIANT="$RELEASE_VARIANT" \
-            ./scripts/build-doubao-driver-pkg.sh
+          PKG_STAGE="$RUNNER_TEMP/misay-pkg-stage"
+          rm -rf "$PKG_STAGE"
+          mkdir -p "$PKG_STAGE/app-root" "$PKG_STAGE/driver-root" \
+                   "$PKG_STAGE/driver-scripts" "$PKG_STAGE/uninstall-scripts" \
+                   "$PKG_STAGE/components" "$PKG_STAGE/dmg-root"
 
-          BUILD_COMPONENTS=0 \
-          SAYALL_PRIVATE_PLATFORM_MODE=public \
-          CODE_SIGN_IDENTITY="-" \
-          INSTALLER_SIGNING_IDENTITY="-" \
-          REQUIRE_DEVELOPER_ID_SIGNING=0 \
-          DMG_FILENAME_SUFFIX="-unsigned" \
-          RELEASE_VARIANT="$RELEASE_VARIANT" \
-            ./scripts/build-dmg.sh
+          # 1. App component PKG (/Applications/MIsay.app only, non-relocatable)
+          ditto "$OUTPUT_DIR/MIsay.app" "$PKG_STAGE/app-root/MIsay.app"
+          pkgbuild --analyze --root "$PKG_STAGE/app-root" "$PKG_STAGE/app-components.plist"
+          python3 - "$PKG_STAGE/app-components.plist" << 'PY_COMP'
+          import plistlib, sys
+          p = sys.argv[1]
+          with open(p, "rb") as f:
+              items = plistlib.load(f)
+          for item in items:
+              item["BundleIsRelocatable"] = False
+          with open(p, "wb") as f:
+              plistlib.dump(items, f, fmt=plistlib.FMT_XML)
+          PY_COMP
+          pkgbuild \
+            --root "$PKG_STAGE/app-root" \
+            --component-plist "$PKG_STAGE/app-components.plist" \
+            --identifier "com.misay.pkg.app" \
+            --version "$VERSION.$BUILD" \
+            --install-location "/Applications" \
+            "$PKG_STAGE/components/MIsayApp.pkg"
 
-          ARTIFACT_DIR="$RUNNER_TEMP/unsigned-artifacts"
-          ZIP_STAGE_ROOT="$RUNNER_TEMP/unsigned-zip-stage"
-          ZIP_PAYLOAD_DIR="$ZIP_STAGE_ROOT/SayAll-macOS-unsigned"
-          rm -rf "$ARTIFACT_DIR" "$ZIP_STAGE_ROOT"
-          mkdir -p "$ARTIFACT_DIR" "$ZIP_PAYLOAD_DIR"
+          # 2. Driver component PKG (/Library/Audio/Plug-Ins/HAL/MIsayV2ch.driver only)
+          ditto "$OUTPUT_DIR/MIsayV2ch.driver" "$PKG_STAGE/driver-root/MIsayV2ch.driver"
+          cat > "$PKG_STAGE/driver-scripts/postinstall" << 'EOF_POST'
+          #!/bin/zsh
+          set -euo pipefail
+          TARGET_VOLUME="${3:-/}"
+          DRIVER_DST="${TARGET_VOLUME%/}/Library/Audio/Plug-Ins/HAL/MIsayV2ch.driver"
+          if [[ -d "$DRIVER_DST" ]]; then
+            /usr/sbin/chown -R root:wheel "$DRIVER_DST"
+            /bin/chmod -R a+rX,go-w "$DRIVER_DST"
+          fi
+          if [[ "${TARGET_VOLUME}" == "/" ]]; then
+            /bin/launchctl kickstart -kp system/com.apple.audio.coreaudiod >/dev/null 2>&1 || /usr/bin/killall -9 coreaudiod >/dev/null 2>&1 || true
+          fi
+          exit 0
+          EOF_POST
+          chmod 755 "$PKG_STAGE/driver-scripts/postinstall"
+          pkgbuild \
+            --root "$PKG_STAGE/driver-root" \
+            --scripts "$PKG_STAGE/driver-scripts" \
+            --identifier "com.misay.pkg.driver" \
+            --version "0.7.1.$BUILD" \
+            --install-location "/Library/Audio/Plug-Ins/HAL" \
+            "$PKG_STAGE/components/MIsayDriver.pkg"
 
-          PUBLIC_UNSIGNED_PKG_NAME="${RELEASE_INSTALL_PACKAGE_NAME%.pkg}-unsigned.pkg"
-          ditto "$OUTPUT_DIR/SayAll.app" "$ZIP_PAYLOAD_DIR/SayAll.app"
-          ditto "$OUTPUT_DIR/$PUBLIC_UNSIGNED_PKG_NAME" "$ZIP_PAYLOAD_DIR/$PUBLIC_UNSIGNED_PKG_NAME"
-          ditto "$OUTPUT_DIR/$RELEASE_UNINSTALL_PACKAGE_NAME" "$ZIP_PAYLOAD_DIR/$RELEASE_UNINSTALL_PACKAGE_NAME"
-          ditto "$OUTPUT_DIR/MiRemoteV2ch.driver" "$ZIP_PAYLOAD_DIR/MiRemoteV2ch.driver"
+          # 3. Product distribution installer (touches ZERO SayAll paths)
+          HOST_ARCH="arm64"
+          if [[ "$RELEASE_ARCH" == "x86_64" ]]; then HOST_ARCH="x86_64"; fi
+          cat > "$PKG_STAGE/distribution.xml" << EOF_DIST
+          <?xml version="1.0" encoding="utf-8"?>
+          <installer-gui-script minSpecVersion="2">
+              <title>MIsay</title>
+              <options customize="never" require-scripts="false" hostArchitectures="$HOST_ARCH"/>
+              <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+              <choices-outline>
+                  <line choice="choice_app"/>
+                  <line choice="choice_driver"/>
+              </choices-outline>
+              <choice id="choice_app" title="MIsay.app" visible="false">
+                  <pkg-ref id="com.misay.pkg.app"/>
+              </choice>
+              <choice id="choice_driver" title="MIsay Virtual Mic Driver (MIsayV2ch.driver)" visible="false">
+                  <pkg-ref id="com.misay.pkg.driver"/>
+              </choice>
+              <pkg-ref id="com.misay.pkg.app" version="$VERSION.$BUILD">MIsayApp.pkg</pkg-ref>
+              <pkg-ref id="com.misay.pkg.driver" version="0.7.1.$BUILD">MIsayDriver.pkg</pkg-ref>
+          </installer-gui-script>
+          EOF_DIST
 
-          cat > "$ZIP_PAYLOAD_DIR/README-INSTALL.txt" <<EOF
-          无线麦 SayAll（无签名公开构建 / Unsigned Public Build）
+          productbuild \
+            --distribution "$PKG_STAGE/distribution.xml" \
+            --package-path "$PKG_STAGE/components" \
+            "$OUTPUT_DIR/$INSTALL_PKG_NAME"
+
+          # 4. Isolated Uninstall MIsay.pkg (only removes MIsay.app & MIsayV2ch.driver, NEVER SayAll)
+          cat > "$PKG_STAGE/uninstall-scripts/postinstall" << 'EOF_UNINST'
+          #!/bin/zsh
+          set -euo pipefail
+          TARGET_VOLUME="${3:-/}"
+          if [[ "${TARGET_VOLUME}" == "/" ]]; then
+            /usr/bin/osascript -e 'tell application id "com.misay.app" to quit' >/dev/null 2>&1 || true
+            sleep 1
+          fi
+          CONSOLE_USER="$(/usr/bin/stat -f %Su /dev/console 2>/dev/null || true)"
+          TRASH_DIR=""
+          if [[ -n "$CONSOLE_USER" && "$CONSOLE_USER" != "root" && "$CONSOLE_USER" != "loginwindow" ]]; then
+            USER_HOME="$(/usr/bin/dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')"
+            if [[ -n "$USER_HOME" && -d "$USER_HOME" ]]; then
+              TRASH_DIR="$USER_HOME/.Trash"
+              /bin/mkdir -p "$TRASH_DIR"
+            fi
+          fi
+          STAMP="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
+          for target in \
+            "${TARGET_VOLUME%/}/Applications/MIsay.app" \
+            "${TARGET_VOLUME%/}/Library/Audio/Plug-Ins/HAL/MIsayV2ch.driver"; do
+            if [[ -e "$target" ]]; then
+              if [[ -n "$TRASH_DIR" ]]; then
+                /bin/mv "$target" "$TRASH_DIR/${target:t}.uninstalled.$STAMP"
+              else
+                /bin/rm -rf "$target"
+              fi
+            fi
+          done
+          if [[ "${TARGET_VOLUME}" == "/" ]]; then
+            /usr/sbin/pkgutil --forget com.misay.pkg.app >/dev/null 2>&1 || true
+            /usr/sbin/pkgutil --forget com.misay.pkg.driver >/dev/null 2>&1 || true
+            /bin/launchctl kickstart -kp system/com.apple.audio.coreaudiod >/dev/null 2>&1 || /usr/bin/killall -9 coreaudiod >/dev/null 2>&1 || true
+          fi
+          exit 0
+          EOF_UNINST
+          chmod 755 "$PKG_STAGE/uninstall-scripts/postinstall"
+          pkgbuild \
+            --nopayload \
+            --scripts "$PKG_STAGE/uninstall-scripts" \
+            --identifier "com.misay.pkg.uninstaller" \
+            --version "$VERSION.$BUILD" \
+            "$OUTPUT_DIR/$UNINSTALL_PKG_NAME"
+
+          # 5. README-INSTALL.txt
+          cat > "$PKG_STAGE/README-INSTALL.txt" << EOF_README
+          MIsay（无签名独立版 / Unsigned Standalone macOS Build）
           =======================================================
 
-          说明 / Notice:
-          本包为个人自用的无签名公开构建（ad-hoc signed, SayAllBuildChannel=public，无 Developer ID 签名与 Apple 公证），
-          包含 无线麦 SayAll App 与豆包兼容虚拟麦克风驱动（MiRemoteV2ch.driver，默认设备名 SayAll）。
+          独立共存说明 / Side-by-Side Isolation:
+          本安装包完全独立于原版 SayAll，不会覆盖或影响已安装的 SayAll.app 与 MiRemoteV2ch.driver：
+          - 应用路径：/Applications/MIsay.app（Bundle ID: com.misay.app，进程名: MIsay）
+          - 虚拟麦克风驱动：/Library/Audio/Plug-Ins/HAL/MIsayV2ch.driver（Bundle ID: com.misay.MIsayV2ch，设备名: MIsay）
+          - 配置与日志：~/Library/Preferences/com.misay.app.plist、~/Library/Application Support/MIsay、~/Library/Logs/MIsay
 
           快速安装步骤（推荐）/ Quick Install:
-          1. 在终端解除下载隔离属性（避免 macOS Gatekeeper 提示“无法验证开发者”）：
+          1. 在终端进入解压后的文件夹，解除下载隔离属性（避免 macOS Gatekeeper 提示“无法验证开发者”）：
              xattr -dr com.apple.quarantine .
 
-          2. 双击（或右键 -> 打开）${PUBLIC_UNSIGNED_PKG_NAME} 完成安装：
-             - 安装 /Applications/SayAll.app
-             - 安装 /Library/Audio/Plug-Ins/HAL/MiRemoteV2ch.driver 并自动重启 coreaudiod
+          2. 双击（或右键 -> 打开）${INSTALL_PKG_NAME} 完成安装：
+             - 安装 /Applications/MIsay.app
+             - 安装 /Library/Audio/Plug-Ins/HAL/MIsayV2ch.driver 并自动重启 coreaudiod
 
-          3. 首次启动 SayAll 后，在「系统设置 -> 隐私与安全性」逐项授权：
+          3. 首次启动 MIsay 后，在「系统设置 -> 隐私与安全性」逐项授权：
              - 辅助功能（Accessibility）
              - 输入监控（Input Monitoring）
              - 蓝牙（Bluetooth）
              - 麦克风（Microphone）
 
-          4. 打开豆包并重启豆包后，在豆包麦克风设置中选择 SayAll（历史安装沿用 MiRemoteV 2ch）。
+          4. 打开并重启豆包后，在豆包麦克风设置中选择 MIsay。
 
           卸载 / Uninstall:
-          运行 ${RELEASE_UNINSTALL_PACKAGE_NAME} 可将 App 与驱动移入废纸篓（不影响第三方驱动与用户配置）。
-          EOF
+          运行 ${UNINSTALL_PKG_NAME} 仅会移除 MIsay.app 与 MIsayV2ch.driver，绝不影响已安装的 SayAll。
+          EOF_README
+
+          # 6. Build DMG
+          ditto "$OUTPUT_DIR/$INSTALL_PKG_NAME" "$PKG_STAGE/dmg-root/$INSTALL_PKG_NAME"
+          ditto "$OUTPUT_DIR/$UNINSTALL_PKG_NAME" "$PKG_STAGE/dmg-root/$UNINSTALL_PKG_NAME"
+          cp -f "$PKG_STAGE/README-INSTALL.txt" "$PKG_STAGE/dmg-root/README-INSTALL.txt"
+          rm -f "$OUTPUT_DIR/$DMG_BASENAME" "$OUTPUT_DIR/$DMG_BASENAME.sha256"
+          hdiutil create \
+            -volname "MIsay" \
+            -srcfolder "$PKG_STAGE/dmg-root" \
+            -ov \
+            -format UDZO \
+            "$OUTPUT_DIR/$DMG_BASENAME"
+          (
+            cd "$OUTPUT_DIR"
+            shasum -a 256 "$DMG_BASENAME" > "$DMG_BASENAME.sha256"
+          )
+
+          # 7. Build ZIP & checksums
+          ARTIFACT_DIR="$RUNNER_TEMP/unsigned-artifacts"
+          ZIP_STAGE_ROOT="$RUNNER_TEMP/unsigned-zip-stage"
+          ZIP_PAYLOAD_DIR="$ZIP_STAGE_ROOT/MIsay-macOS-unsigned"
+          rm -rf "$ARTIFACT_DIR" "$ZIP_STAGE_ROOT"
+          mkdir -p "$ARTIFACT_DIR" "$ZIP_PAYLOAD_DIR"
+
+          ditto "$OUTPUT_DIR/MIsay.app" "$ZIP_PAYLOAD_DIR/MIsay.app"
+          ditto "$OUTPUT_DIR/$INSTALL_PKG_NAME" "$ZIP_PAYLOAD_DIR/$INSTALL_PKG_NAME"
+          ditto "$OUTPUT_DIR/$UNINSTALL_PKG_NAME" "$ZIP_PAYLOAD_DIR/$UNINSTALL_PKG_NAME"
+          ditto "$OUTPUT_DIR/MIsayV2ch.driver" "$ZIP_PAYLOAD_DIR/MIsayV2ch.driver"
+          cp -f "$PKG_STAGE/README-INSTALL.txt" "$ZIP_PAYLOAD_DIR/README-INSTALL.txt"
 
           ditto -c -k --sequesterRsrc --keepParent \
-            "$ZIP_PAYLOAD_DIR" "$ARTIFACT_DIR/SayAll-macOS-unsigned.zip"
+            "$ZIP_PAYLOAD_DIR" "$ARTIFACT_DIR/MIsay-macOS-unsigned.zip"
 
           cp -f "$OUTPUT_DIR/$DMG_BASENAME" "$ARTIFACT_DIR/$DMG_BASENAME"
           cp -f "$OUTPUT_DIR/$DMG_BASENAME.sha256" "$ARTIFACT_DIR/$DMG_BASENAME.sha256"
 
           (
             cd "$ARTIFACT_DIR"
-            shasum -a 256 "$DMG_BASENAME" "SayAll-macOS-unsigned.zip" > SHA256SUMS.txt
+            shasum -a 256 "$DMG_BASENAME" "MIsay-macOS-unsigned.zip" > SHA256SUMS.txt
           )
+
+          # Verify PKG does NOT contain SayAll paths
+          PKG_VERIFY_DIR="$RUNNER_TEMP/misay-pkg-verify"
+          rm -rf "$PKG_VERIFY_DIR"
+          pkgutil --expand-full "$OUTPUT_DIR/$INSTALL_PKG_NAME" "$PKG_VERIFY_DIR"
+          test -d "$PKG_VERIFY_DIR/MIsayApp.pkg/Payload/MIsay.app"
+          test -d "$PKG_VERIFY_DIR/MIsayDriver.pkg/Payload/MIsayV2ch.driver"
+          ! find "$PKG_VERIFY_DIR" -name "SayAll.app" -o -name "MiRemoteV2ch.driver" | grep -q .
+          print "MISAY PKG ISOLATION VERIFY PASS"
 
           echo "ARTIFACT_DIR=$ARTIFACT_DIR" >> "$GITHUB_ENV"
           echo "DMG_BASENAME=$DMG_BASENAME" >> "$GITHUB_ENV"
 
           {
-            echo "## 无线麦 SayAll — Unsigned Public macOS Build"
+            echo "## MIsay — Unsigned Standalone macOS Build"
             echo ""
+            echo "- **App**: \`MIsay.app\` (\`com.misay.app\`)"
+            echo "- **Virtual Mic Driver**: \`MIsayV2ch.driver\` (\`com.misay.MIsayV2ch\`, device \`MIsay\`)"
             echo "- **Version**: \`$VERSION ($BUILD)\`"
             echo "- **Variant**: \`$RELEASE_VARIANT\` (\`$RELEASE_ARCH\`)"
-            echo "- **Build Channel**: \`public\` (ad-hoc signed, unnotarized)"
+            echo "- **Build Channel**: \`public\` (ad-hoc signed, unnotarized, zero overlap with SayAll)"
             echo "- **Commit**: \`$GITHUB_SHA\`"
-            echo "- **Xcode**: \`$(xcodebuild -version | tr '\n' ' ' | sed 's/ *$//')\`"
-            echo "- **Swift**: \`$(swift --version | awk 'NR==1')\`"
             echo ""
             echo "### Artifacts & SHA-256"
             echo '```text'
             cat "$ARTIFACT_DIR/SHA256SUMS.txt"
-            echo '```'
-            echo ""
-            echo "### First-Time Unsigned Install (macOS Gatekeeper)"
-            echo '```bash'
-            echo "xattr -dr com.apple.quarantine ~/Downloads/$DMG_BASENAME"
-            echo "# Or after unzipping SayAll-macOS-unsigned.zip:"
-            echo "xattr -dr com.apple.quarantine ~/Downloads/SayAll-macOS-unsigned"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload unsigned macOS artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sayall-macos-unsigned-${{ env.RELEASE_VARIANT }}-${{ github.sha }}
+          name: misay-macos-unsigned-${{ env.RELEASE_VARIANT }}-${{ github.sha }}
           path: |
             ${{ env.ARTIFACT_DIR }}/*.dmg
             ${{ env.ARTIFACT_DIR }}/*.dmg.sha256
-            ${{ env.ARTIFACT_DIR }}/SayAll-macOS-unsigned.zip
+            ${{ env.ARTIFACT_DIR }}/MIsay-macOS-unsigned.zip
             ${{ env.ARTIFACT_DIR }}/SHA256SUMS.txt
           retention-days: 30
           if-no-files-found: error

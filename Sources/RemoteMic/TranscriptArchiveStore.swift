@@ -341,9 +341,9 @@ final class TranscriptArchiveStore {
         ) != nil
     }
 
-    private static func defaultRootDirectoryURL() -> URL {
+    static func defaultRootDirectoryURL(brand: AppBrandIdentity = .current) -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RemoteMic", isDirectory: true)
+            .appendingPathComponent(brand.appSupportFolderName, isDirectory: true)
             .appendingPathComponent("Transcripts", isDirectory: true)
             .appendingPathComponent("v1", isDirectory: true)
     }

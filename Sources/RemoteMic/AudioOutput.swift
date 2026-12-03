@@ -73,7 +73,8 @@ struct VirtualAudioDeviceAudibilityRepairResult: Equatable {
 extension VirtualAudioDeviceDiagnosticKind {
     static func classify(_ device: AudioDeviceInfo?) -> Self {
         guard let device else { return .unavailable }
-        if device.uid == "MiRemoteV2ch_UID" || device.name == "MiRemoteV 2ch" {
+        if device.uid == "MIsayV2ch_UID" || device.name == "MIsay" ||
+            device.uid == "MiRemoteV2ch_UID" || device.name == "MiRemoteV 2ch" {
             return .miRemoteV2ch
         }
         if device.uid == "BlackHole2ch_UID" || device.name == "BlackHole 2ch" {

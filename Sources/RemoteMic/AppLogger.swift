@@ -97,23 +97,24 @@ final class AppLogger: PublicDiagnosticEventSink {
 
     private convenience init() {
         let fileManager = FileManager.default
+        let brand = AppBrandIdentity.current
         let base = fileManager.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs", isDirectory: true)
-            .appendingPathComponent("RemoteMic", isDirectory: true)
+            .appendingPathComponent(brand.logsFolderName, isDirectory: true)
         let sessionName = UUID().uuidString.replacingOccurrences(of: "-", with: "")
             .prefix(8)
         let day = Self.dayIdentifier(Date())
         let loggingEnabled = Self.shouldEnableSharedLogging()
         self.init(
             logURL: base.appendingPathComponent(
-                "sayall.app-\(day)-session-\(sessionName).rmlog"
+                "\(brand.logFilePrefix)-\(day)-session-\(sessionName).rmlog"
             ),
             metadata: .current(),
             fileManager: fileManager,
             publicKeyDataProvider: { DiagnosticLogPublicKeyConfiguration.current() },
             publicEventStore: loggingEnabled ? PublicDiagnosticEventStore(
                 fileURL: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("SayAll/Diagnostics/public-events.json"),
+                    .appendingPathComponent("\(brand.diagnosticsFolderName)/Diagnostics/public-events.json"),
                 persistenceDebounceInterval: 2.0,
                 onPersistenceError: { error in
                     Self.systemLogger.error(

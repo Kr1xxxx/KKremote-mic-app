@@ -102,11 +102,16 @@ struct RemoteControlPopoverView: View {
     // MARK: - Header Bar
 
     private func headerBar(palette: PopoverPalette) -> some View {
-        HStack(spacing: 10) {
-            RemoteSilhouetteIcon()
+        let brand = AppBrandIdentity.current
+        return HStack(spacing: 10) {
+            if brand.isMIsay {
+                MIsayBrandMark()
+            } else {
+                RemoteSilhouetteIcon()
+            }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(localization.text("app.name"))
+                Text(brand.isMIsay ? brand.displayName : localization.text("app.name"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(palette.textPrimary)
                     .lineLimit(1)

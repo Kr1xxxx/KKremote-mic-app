@@ -104,7 +104,7 @@ final class RemoteControlPopoverViewModel: ObservableObject {
 
     // Hero Voice Card & Live Status Bar
     @Published private(set) var isStreaming: Bool = false
-    @Published private(set) var virtualMicName: String = DoubaoAudioDevicePolicy.deviceName
+    @Published private(set) var virtualMicName: String = DoubaoAudioDevicePolicy.preferredDeviceName
     @Published private(set) var isVirtualMicReady: Bool = false
     @Published private(set) var hasCompatibleVirtualMic: Bool = false
     @Published private(set) var virtualMicBadgeState: PopoverVirtualMicBadgeState = .missing
@@ -547,7 +547,7 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         let doubaoDevice = DoubaoAudioDevicePolicy.device(in: model.audioDevices)
         let resolvedName = selectedDevice?.name
             ?? doubaoDevice?.name
-            ?? DoubaoAudioDevicePolicy.deviceName
+            ?? DoubaoAudioDevicePolicy.preferredDeviceName
         setIfChanged(\.virtualMicName, to: resolvedName)
 
         let compatibleSelected: Bool = {

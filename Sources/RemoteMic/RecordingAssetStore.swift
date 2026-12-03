@@ -463,9 +463,9 @@ final class RecordingAssetStore {
         value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
     }
 
-    private static func defaultRootDirectoryURL() -> URL {
+    static func defaultRootDirectoryURL(brand: AppBrandIdentity = .current) -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RemoteMic", isDirectory: true)
+            .appendingPathComponent(brand.appSupportFolderName, isDirectory: true)
             .appendingPathComponent("Recordings", isDirectory: true)
             .appendingPathComponent("v1", isDirectory: true)
     }

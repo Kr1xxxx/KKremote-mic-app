@@ -1,0 +1,112 @@
+import AppKit
+import Foundation
+import Testing
+@testable import RemoteMic
+
+@Suite("MIsay Brand Isolation & Icon Suite")
+struct MIsayBrandIsolationTests {
+    @Test func misayIdentityIsCompletelyIsolatedFromSayAll() {
+        let misay = AppBrandIdentity.resolve(bundleIdentifier: "com.misay.app", infoDictionary: nil)
+        let sayAll = AppBrandIdentity.resolve(bundleIdentifier: "com.hd838a.RemoteMic", infoDictionary: nil)
+
+        #expect(misay.isMIsay)
+        #expect(!sayAll.isMIsay)
+        #expect(misay.displayName == "MIsay")
+        #expect(misay.bundleIdentifier != sayAll.bundleIdentifier)
+        #expect(misay.appSupportFolderName == "MIsay")
+        #expect(misay.appSupportFolderName != sayAll.appSupportFolderName)
+        #expect(misay.logsFolderName == "MIsay")
+        #expect(misay.logsFolderName != sayAll.logsFolderName)
+        #expect(misay.diagnosticsFolderName == "MIsay")
+        #expect(misay.diagnosticsFolderName != sayAll.diagnosticsFolderName)
+        #expect(misay.preferredVirtualMicUID == "MIsayV2ch_UID")
+        #expect(misay.preferredVirtualMicUID != sayAll.preferredVirtualMicUID)
+        #expect(misay.preferredVirtualMicName == "MIsay")
+        #expect(misay.defaultAppIconIdentifier == .standard)
+        #expect(sayAll.defaultAppIconIdentifier == .facetedDuck)
+    }
+
+    @Test func misayIdentityCanResolveFromInfoDictionaryBrandMode() {
+        let misay = AppBrandIdentity.resolve(
+            bundleIdentifier: "com.apple.dt.xctest.tool",
+            infoDictionary: ["MIsayBrandMode": "misay"]
+        )
+        #expect(misay == .misay)
+    }
+
+    @Test func misayStoragePathsDoNotOverlapSayAllStoragePaths() throws {
+        let misayLock = try #require(ApplicationInstanceGuard.defaultLockURL(brand: .misay))
+        let sayAllLock = try #require(ApplicationInstanceGuard.defaultLockURL(brand: .sayAll))
+        #expect(misayLock != sayAllLock)
+        #expect(misayLock.path.contains("/Application Support/MIsay/.app-instance.lock"))
+
+        let misayTranscripts = TranscriptArchiveStore.defaultRootDirectoryURL(brand: .misay)
+        let sayAllTranscripts = TranscriptArchiveStore.defaultRootDirectoryURL(brand: .sayAll)
+        #expect(misayTranscripts != sayAllTranscripts)
+        #expect(misayTranscripts.path.contains("/Application Support/MIsay/Transcripts/v1"))
+
+        let misayRecordings = RecordingAssetStore.defaultRootDirectoryURL(brand: .misay)
+        let sayAllRecordings = RecordingAssetStore.defaultRootDirectoryURL(brand: .sayAll)
+        #expect(misayRecordings != sayAllRecordings)
+        #expect(misayRecordings.path.contains("/Application Support/MIsay/Recordings/v1"))
+    }
+
+    @Test func doubaoAudioPolicyPrefersMIsayVirtualMicWhenRunningAsMIsay() {
+        let sayAllDevice = AudioDeviceInfo(id: 1, uid: "MiRemoteV2ch_UID", name: "SayAll")
+        let misayDevice = AudioDeviceInfo(id: 2, uid: "MIsayV2ch_UID", name: "MIsay")
+
+        let misayChoice = DoubaoAudioDevicePolicy.device(
+            in: [sayAllDevice, misayDevice],
+            brand: .misay
+        )
+        #expect(misayChoice?.uid == "MIsayV2ch_UID")
+        #expect(misayChoice?.name == "MIsay")
+
+        let sayAllChoice = DoubaoAudioDevicePolicy.device(
+            in: [misayDevice, sayAllDevice],
+            brand: .sayAll
+        )
+        #expect(sayAllChoice?.uid == "MiRemoteV2ch_UID")
+
+        #expect(VirtualAudioDeviceDiagnosticKind.classify(misayDevice) == .miRemoteV2ch)
+        #expect(VoiceOutputDevicePolicy.hasCompatibleDevice(in: [misayDevice]))
+        #expect(OnboardingAudioSelectionPolicy.isSupportedDevice(uid: "MIsayV2ch_UID", name: "MIsay"))
+        #expect(AppEnvironmentSnapshot.audioDeviceKind(for: "MIsayV2ch_UID") == "misay_virtual")
+    }
+
+    @Test func misayIconSuiteAndDistinctBlackHolePatchExistAndAreValid() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let expectedImages: [(String, Int, Int)] = [
+            ("Resources/MIsay/AppIcon.png", 1024, 1024),
+            ("Resources/MIsay/StatusIconTemplate.png", 18, 18),
+            ("Resources/MIsay/StatusIconTemplate@2x.png", 36, 36),
+            ("Resources/MIsay/StatusIconActiveTemplate.png", 18, 18),
+            ("Resources/MIsay/StatusIconActiveTemplate@2x.png", 36, 36),
+        ]
+
+        for (relativePath, expectedWidth, expectedHeight) in expectedImages {
+            let url = root.appendingPathComponent(relativePath)
+            #expect(FileManager.default.fileExists(atPath: url.path), "Missing \(relativePath)")
+            let data = try Data(contentsOf: url)
+            let rep = try #require(NSBitmapImageRep(data: data), "Invalid PNG \(relativePath)")
+            #expect(rep.pixelsWide == expectedWidth, "\(relativePath) width mismatch")
+            #expect(rep.pixelsHigh == expectedHeight, "\(relativePath) height mismatch")
+        }
+
+        let sayAllPatch = try String(
+            contentsOf: root.appendingPathComponent("third_party/blackhole/blackhole-device-usb.patch"),
+            encoding: .utf8
+        )
+        let misayPatch = try String(
+            contentsOf: root.appendingPathComponent("third_party/blackhole/blackhole-misay-usb.patch"),
+            encoding: .utf8
+        )
+        #expect(misayPatch.contains("kAudioDeviceTransportTypeUSB"))
+        #expect(misayPatch.contains("8f4c2b1e-7d39-4a62-9e51-3b8d1c7f4a90"))
+        #expect(!sayAllPatch.contains("8f4c2b1e-7d39-4a62-9e51-3b8d1c7f4a90"))
+    }
+}
