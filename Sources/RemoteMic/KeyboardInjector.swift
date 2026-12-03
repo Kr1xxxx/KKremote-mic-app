@@ -2447,6 +2447,31 @@ enum KeyboardInjector {
         return candidates.first { fileManager.isExecutableFile(atPath: $0.path) }
     }
 
+    private final class CmuxOutputBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private let maxBytes: Int
+        private var data = Data()
+
+        init(maxBytes: Int) {
+            self.maxBytes = maxBytes
+        }
+
+        func append(_ chunk: Data) {
+            lock.lock()
+            if data.count < maxBytes {
+                let remaining = maxBytes - data.count
+                data.append(chunk.prefix(remaining))
+            }
+            lock.unlock()
+        }
+
+        func snapshot() -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return data
+        }
+    }
+
     private static func runCmuxCommand(
         executableURL: URL,
         arguments: [String],
@@ -2456,9 +2481,7 @@ enum KeyboardInjector {
         let standardOutput = Pipe()
         let completion = DispatchSemaphore(value: 0)
         let readGroup = DispatchGroup()
-        let maxOutputBytes = 256 * 1_024
-        let outputLock = NSLock()
-        var collectedOutput = Data()
+        let outputBuffer = CmuxOutputBuffer(maxBytes: 256 * 1_024)
         process.executableURL = executableURL
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
@@ -2477,14 +2500,8 @@ enum KeyboardInjector {
         DispatchQueue.global(qos: .userInitiated).async {
             defer { readGroup.leave() }
             while true {
-                let chunk = readHandle.availableData
-                if chunk.isEmpty { break }
-                outputLock.lock()
-                if collectedOutput.count < maxOutputBytes {
-                    let remaining = maxOutputBytes - collectedOutput.count
-                    collectedOutput.append(chunk.prefix(remaining))
-                }
-                outputLock.unlock()
+                guard let chunk = try? readHandle.read(upToCount: 65_536), !chunk.isEmpty else { break }
+                outputBuffer.append(chunk)
             }
         }
 
@@ -2500,12 +2517,9 @@ enum KeyboardInjector {
         }
 
         _ = readGroup.wait(timeout: .now() + .milliseconds(250))
-        outputLock.lock()
-        let outputSnapshot = collectedOutput
-        outputLock.unlock()
         return CmuxCommandResult(
             terminationStatus: process.terminationStatus,
-            standardOutput: outputSnapshot,
+            standardOutput: outputBuffer.snapshot(),
             timedOut: false
         )
     }

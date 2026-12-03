@@ -99,15 +99,21 @@ final class MacMicrophoneVoiceKeyMonitor {
         lock.unlock()
         guard EventTapPort.activate(port: port, source: source) else {
             lock.lock()
+            let claimedOwnership: Bool
             if let currentPort = self.port, CFEqual(currentPort, port) {
                 self.port = nil
                 self.source = nil
                 self.tapLevel = nil
                 self.tapOwner = nil
+                claimedOwnership = true
+            } else {
+                claimedOwnership = false
             }
             lock.unlock()
-            let drained = EventTapPort.release(port: port, source: source)
-            if drained { owner.release() }
+            if claimedOwnership {
+                let drained = EventTapPort.release(port: port, source: source)
+                if drained { owner.release() }
+            }
             AppLogger.shared.write(
                 "MAC MICROPHONE KEY_MONITOR phase=failed reason=tap_activation_failed tap=\(level.rawValue)"
             )
