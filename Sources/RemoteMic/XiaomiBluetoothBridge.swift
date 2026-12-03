@@ -1142,6 +1142,7 @@ final class XiaomiBluetoothBridge: NSObject {
             AppLogger.shared.write(
                 "BLE DISCONNECT TIMEOUT operation_id=\(self.discoveryOperationID) generation=\(generation)"
             )
+            self.reconnectPolicy.bypassCachedTarget(at: ProcessInfo.processInfo.systemUptime)
             let delay = self.reconnectDelayAfterFailure(bypassCachedTarget: true)
             self.finishAttempt(reconnectAfter: delay)
         }

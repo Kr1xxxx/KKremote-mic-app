@@ -1528,6 +1528,7 @@ final class VirtualAudioOutput {
         playerPlaying: Bool
     ) {
         var interruptedDrains: [DrainRequest] = []
+        var interruptedContexts: [String] = []
         var wasCurrent = false
         playbackLock.lock()
         if generation == playbackGeneration {
@@ -1547,14 +1548,21 @@ final class VirtualAudioOutput {
                     pendingByDeliveryGeneration[deliveryGeneration] = pending
                 }
             }
-            if pendingVoiceBufferCount == 0 && !drainRequests.isEmpty {
-                interruptedDrains = drainRequests
-                drainRequests.removeAll(keepingCapacity: true)
-                drainGeneration &+= 1
+            if pendingVoiceBufferCount == 0 {
+                interruptedContexts = pendingDrainLogContexts
+                pendingDrainLogContexts.removeAll()
+                if !drainRequests.isEmpty {
+                    interruptedDrains = drainRequests
+                    drainRequests.removeAll(keepingCapacity: true)
+                    drainGeneration &+= 1
+                }
             }
         }
         playbackLock.unlock()
         guard wasCurrent else { return }
+        for context in interruptedContexts {
+            AppLogger.shared.write("AUDIO PLAYBACK interrupted \(context)")
+        }
         updateOutputState {
             $0.ready = false
             $0.healthy = false

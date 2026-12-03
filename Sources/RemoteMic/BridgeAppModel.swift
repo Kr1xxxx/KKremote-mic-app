@@ -1389,6 +1389,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var voiceWakeRecoveryGeneration: UInt64 = 0
     private let audioPreparationQueue = DispatchQueue(label: "RemoteMic.audioPreparation", qos: .userInitiated)
     private var audioConfigurationGeneration: UInt64 = 0
+    private var audioConfigurationInFlight = false
     private var pendingAudioConfigurationCompletions: [(Bool) -> Void] = []
     private var audioStartupGeneration: UInt64 = 0
     private var audioDeviceRefreshGeneration: UInt64 = 0
@@ -2043,6 +2044,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         completedUpdateHIDRecoveryWorkItem?.cancel()
         completedUpdateHIDRecoveryWorkItem = nil
         audioConfigurationGeneration &+= 1
+        audioConfigurationInFlight = false
         let cancelledAudioConfigCompletions = pendingAudioConfigurationCompletions
         pendingAudioConfigurationCompletions.removeAll()
         cancelledAudioConfigCompletions.forEach { $0(false) }
@@ -3658,6 +3660,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         cancelVirtualAudioReleaseIfPending(trigger: "rebind_\(reason)")
         virtualAudioReleaseGeneration &+= 1
         audioConfigurationGeneration &+= 1
+        audioConfigurationInFlight = true
         if !reason.hasPrefix("recovery_") {
             invalidatePendingAudioRecovery()
         }
@@ -3672,7 +3675,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         )
         audioOutput.configureAsync(deviceUID: deviceUID) { [weak self] configured in
             DispatchQueue.main.async {
-                guard let self, self.started else {
+                guard let self, self.started, self.audioConfigurationInFlight else {
                     completion(false)
                     return
                 }
@@ -3682,6 +3685,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     self.pendingAudioConfigurationCompletions.append(completion)
                     return
                 }
+                self.audioConfigurationInFlight = false
                 self.audioStatus = self.audioOutput.status
                 self.isAudioOutputReady = self.audioOutput.isReadyForTestTone
                 self.logRemoteCardStatusChanges()
@@ -4600,14 +4604,27 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 return
             }
             guard !self.hasActiveVirtualAudioSource else {
+                if verificationFailed {
+                    self.hidVerificationRecoveryAttempt = max(0, self.hidVerificationRecoveryAttempt - 1)
+                } else {
+                    self.hidMappingRecoveryAttempt = max(0, self.hidMappingRecoveryAttempt - 1)
+                }
+                self.hidMappingRecoveryGeneration &+= 1
+                let deferredGeneration = self.hidMappingRecoveryGeneration
+                let deferredWork = DispatchWorkItem { [weak self] in
+                    guard let self, self.hidMappingRecoveryGeneration == deferredGeneration else { return }
+                    self.hidMappingRecoveryWorkItem = nil
+                    self.scheduleHIDMappingRecoveryIfNeeded(
+                        restartSiriRemote: restartSiriRemote,
+                        requiresReadyBridge: requiresReadyBridge,
+                        verificationFailed: verificationFailed
+                    )
+                }
+                self.hidMappingRecoveryWorkItem = deferredWork
                 AppLogger.shared.write(
                     "HID MAPPING RECOVERY deferred attempt=\(attempt) reason=active_voice"
                 )
-                self.scheduleHIDMappingRecoveryIfNeeded(
-                    restartSiriRemote: restartSiriRemote,
-                    requiresReadyBridge: requiresReadyBridge,
-                    verificationFailed: verificationFailed
-                )
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: deferredWork)
                 return
             }
             AppLogger.shared.write(
