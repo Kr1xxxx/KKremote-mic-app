@@ -218,7 +218,8 @@ struct MCPClientIntegrationService: @unchecked Sendable {
         let updated: String
 
         if let managedRange = managedCodexRange(in: existing) {
-            updated = existing.replacingCharacters(in: managedRange, with: block)
+            let replacement = existing[managedRange].hasSuffix("\n") ? block + "\n" : block
+            updated = existing.replacingCharacters(in: managedRange, with: replacement)
         } else {
             guard !hasCodexSayAllEntry(in: existing) else {
                 throw MCPClientIntegrationError.configurationConflict
