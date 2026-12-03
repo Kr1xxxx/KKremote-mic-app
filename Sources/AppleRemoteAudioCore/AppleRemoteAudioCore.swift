@@ -8,18 +8,19 @@ public enum AppleRemotePacketLoggerRecord {
 
     public static func isValid(_ record: Data) -> Bool {
         guard record.count >= headerLength else { return false }
-        let declaredLength = Int(record[0]) << 24
-            | Int(record[1]) << 16
-            | Int(record[2]) << 8
-            | Int(record[3])
+        let start = record.startIndex
+        let declaredLength = UInt32(record[start]) << 24
+            | UInt32(record[record.index(start, offsetBy: 1)]) << 16
+            | UInt32(record[record.index(start, offsetBy: 2)]) << 8
+            | UInt32(record[record.index(start, offsetBy: 3)])
         return declaredLength >= 9
-            && declaredLength <= Int.max - 4
-            && declaredLength + 4 == record.count
+            && Int(declaredLength) <= Int.max - 4
+            && Int(declaredLength) + 4 == record.count
     }
 
     public static func isProfileRequired(_ record: Data) -> Bool {
         let payload: Data.SubSequence
-        if isValid(record), record[12] == profileRequiredType {
+        if isValid(record), record[record.index(record.startIndex, offsetBy: 12)] == profileRequiredType {
             payload = record.dropFirst(headerLength)
         } else {
             payload = record[record.startIndex..<record.endIndex]
@@ -92,6 +93,11 @@ public enum AppleRemoteVoiceFrameParser {
 }
 
 public final class AppleRemotePklgVoiceExtractor {
+    private static let maximumRecordLength = 1_048_576
+    private static let maximumResidualBytes = 2 * 1_048_576
+    private static let maximumAssemblingHandles = 16
+    private static let maximumL2CAPLength = 2_048
+
     private var residual = [UInt8]()
     private var assembling: [Int: (length: Int, buffer: [UInt8])] = [:]
     public private(set) var recordsScanned = 0
@@ -99,13 +105,24 @@ public final class AppleRemotePklgVoiceExtractor {
     public init() {}
 
     public func ingest(_ data: Data) -> [AppleRemoteVoiceFrame] {
+        guard data.count <= Self.maximumResidualBytes else {
+            residual.removeAll(keepingCapacity: false)
+            return []
+        }
+        if residual.count + data.count > Self.maximumResidualBytes {
+            residual.removeAll(keepingCapacity: false)
+        }
         residual.append(contentsOf: data)
         var frames: [AppleRemoteVoiceFrame] = []
         var offset = 0
         while offset + 4 <= residual.count {
-            let length = Int(residual[offset]) << 24 | Int(residual[offset + 1]) << 16
-                | Int(residual[offset + 2]) << 8 | Int(residual[offset + 3])
-            guard length >= 9 else { break }
+            let rawLength = UInt32(residual[offset]) << 24 | UInt32(residual[offset + 1]) << 16
+                | UInt32(residual[offset + 2]) << 8 | UInt32(residual[offset + 3])
+            guard rawLength >= 9, rawLength <= UInt32(Self.maximumRecordLength) else {
+                residual.removeAll(keepingCapacity: false)
+                return frames
+            }
+            let length = Int(rawLength)
             let recordEnd = offset + 4 + length
             guard recordEnd <= residual.count else { break }
             let type = residual[offset + 12]
@@ -132,10 +149,22 @@ public final class AppleRemotePklgVoiceExtractor {
         if packetBoundary == 0x2 || packetBoundary == 0x0 {
             guard aclData.count >= 2 else { assembling[handle] = nil; return nil }
             let l2capLength = Int(aclData[0]) | (Int(aclData[1]) << 8)
+            guard l2capLength <= Self.maximumL2CAPLength else {
+                assembling[handle] = nil
+                return nil
+            }
+            if assembling[handle] == nil && assembling.count >= Self.maximumAssemblingHandles {
+                assembling.removeAll(keepingCapacity: true)
+            }
             assembling[handle] = (l2capLength, aclData)
         } else if packetBoundary == 0x1 {
-            guard assembling[handle] != nil else { return nil }
-            assembling[handle]!.buffer.append(contentsOf: aclData)
+            guard var existing = assembling[handle] else { return nil }
+            guard existing.buffer.count + aclData.count <= 4 + Self.maximumL2CAPLength else {
+                assembling[handle] = nil
+                return nil
+            }
+            existing.buffer.append(contentsOf: aclData)
+            assembling[handle] = existing
         } else { return nil }
         guard let state = assembling[handle], state.buffer.count >= 4 + state.length else { return nil }
         assembling[handle] = nil
@@ -162,10 +191,13 @@ public final class AppleRemoteOpusDecoder {
                           Self.bundleRelativePath(), "/opt/homebrew/opt/opus/lib/libopus.0.dylib",
                           "/usr/local/opt/opus/lib/libopus.0.dylib"].compactMap { $0 }
         guard let path = candidates.first(where: { FileManager.default.isReadableFile(atPath: $0) }),
-              let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL),
-              let createSymbol = dlsym(handle, "opus_decoder_create"),
+              let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else { return nil }
+        guard let createSymbol = dlsym(handle, "opus_decoder_create"),
               let destroySymbol = dlsym(handle, "opus_decoder_destroy"),
-              let decodeSymbol = dlsym(handle, "opus_decode") else { return nil }
+              let decodeSymbol = dlsym(handle, "opus_decode") else {
+            dlclose(handle)
+            return nil
+        }
         let create = unsafeBitCast(createSymbol, to: Create.self)
         let destroy = unsafeBitCast(destroySymbol, to: Destroy.self)
         let decode = unsafeBitCast(decodeSymbol, to: Decode.self)
@@ -187,24 +219,25 @@ public final class AppleRemoteOpusDecoder {
     }
 
     public func decode(_ packet: Data) -> [Int16]? {
-        guard !packet.isEmpty else { return nil }
+        guard !packet.isEmpty, let packetLength = Int32(exactly: packet.count) else { return nil }
         var pcm = [Int16](repeating: 0, count: 1920)
         let count = packet.withUnsafeBytes { raw in
             pcm.withUnsafeMutableBufferPointer { out in
-                decode(decoder, raw.bindMemory(to: UInt8.self).baseAddress, Int32(packet.count), out.baseAddress, Int32(out.count), 0)
+                decode(decoder, raw.bindMemory(to: UInt8.self).baseAddress, packetLength, out.baseAddress, Int32(out.count), 0)
             }
         }
-        guard count > 0 else { return nil }
+        guard count > 0, Int(count) <= pcm.count else { return nil }
         pcm.removeLast(pcm.count - Int(count))
         return pcm
     }
 
     public func conceal(frameSamples: Int32 = 320) -> [Int16] {
+        guard frameSamples > 0 else { return [] }
         var pcm = [Int16](repeating: 0, count: Int(frameSamples))
         let count = pcm.withUnsafeMutableBufferPointer { out in
             decode(decoder, nil, 0, out.baseAddress, frameSamples, 0)
         }
-        guard count > 0 else { return [] }
+        guard count > 0, Int(count) <= pcm.count else { return [] }
         pcm.removeLast(pcm.count - Int(count))
         return pcm
     }

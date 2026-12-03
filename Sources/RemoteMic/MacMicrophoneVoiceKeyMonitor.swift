@@ -29,6 +29,7 @@ final class MacMicrophoneVoiceKeyMonitor {
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
     private var tapLevel: TapLevel?
+    private var tapOwner: Unmanaged<MacMicrophoneVoiceKeyMonitor>?
     private var generation: UInt64 = 0
     private var mode: VoiceKeyMode = .function
 
@@ -50,85 +51,114 @@ final class MacMicrophoneVoiceKeyMonitor {
         // A voice tool such as Doubao may consume Fn in an earlier session tap.
         // Try the HID-level listen-only tap first so the physical edge remains
         // observable; fall back to the session-level head tap when unavailable.
-        if let installed = installTap(level: .hid, mode: mode) {
-            store(installed, level: .hid, mode: mode)
+        if installAndActivateTap(level: .hid, mode: mode) {
             return true
         }
         AppLogger.shared.write(
             "MAC MICROPHONE KEY_MONITOR phase=fallback result=session_head reason=hid_unavailable"
         )
-        if let installed = installTap(level: .session, mode: mode) {
-            store(installed, level: .session, mode: mode)
+        if installAndActivateTap(level: .session, mode: mode) {
             return true
         }
         AppLogger.shared.write("MAC MICROPHONE KEY_MONITOR phase=failed reason=tap_unavailable")
         return false
     }
 
-    private func installTap(
+    private func installAndActivateTap(
         level: TapLevel,
         mode: VoiceKeyMode
-    ) -> (port: CFMachPort, source: CFRunLoopSource)? {
+    ) -> Bool {
+        let owner = Unmanaged.passRetained(self)
         guard let port = CGEvent.tapCreate(
             tap: level.location,
             place: .headInsertEventTap,
             options: .listenOnly,
             eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue),
             callback: macMicrophoneVoiceKeyCallback,
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
+            userInfo: owner.toOpaque()
         ) else {
+            owner.release()
             AppLogger.shared.write(
                 "MAC MICROPHONE KEY_MONITOR phase=failed reason=tap_create_failed tap=\(level.rawValue)"
             )
-            return nil
+            return false
         }
         guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
-            EventTapPort.release(port: port, source: nil)
+            let drained = EventTapPort.release(port: port, source: nil)
+            if drained { owner.release() }
             AppLogger.shared.write(
                 "MAC MICROPHONE KEY_MONITOR phase=failed reason=run_loop_source_failed tap=\(level.rawValue)"
             )
-            return nil
+            return false
         }
+        lock.lock()
+        self.port = port
+        self.source = source
+        self.tapLevel = level
+        self.tapOwner = owner
+        lock.unlock()
         guard EventTapPort.activate(port: port, source: source) else {
-            EventTapPort.release(port: port, source: source)
+            lock.lock()
+            let claimedOwnership: Bool
+            if let currentPort = self.port, CFEqual(currentPort, port) {
+                self.port = nil
+                self.source = nil
+                self.tapLevel = nil
+                self.tapOwner = nil
+                claimedOwnership = true
+            } else {
+                claimedOwnership = false
+            }
+            lock.unlock()
+            if claimedOwnership {
+                let drained = EventTapPort.release(port: port, source: source)
+                if drained { owner.release() }
+            }
             AppLogger.shared.write(
                 "MAC MICROPHONE KEY_MONITOR phase=failed reason=tap_activation_failed tap=\(level.rawValue)"
             )
-            return nil
+            return false
         }
-        return (port, source)
-    }
-
-    private func store(
-        _ installed: (port: CFMachPort, source: CFRunLoopSource),
-        level: TapLevel,
-        mode: VoiceKeyMode
-    ) {
-        lock.lock()
-        port = installed.port
-        source = installed.source
-        tapLevel = level
-        lock.unlock()
         AppLogger.shared.write(
             "MAC MICROPHONE KEY_MONITOR phase=started result=listening " +
                 "voice_key=\(mode.rawValue) event_passthrough=true tap=\(level.rawValue)"
         )
+        return true
     }
 
     func stop() {
         lock.lock()
         let port = self.port
         let source = self.source
+        let owner = self.tapOwner
         let tapLevel = self.tapLevel?.rawValue ?? "unknown"
         self.port = nil
         self.source = nil
         self.tapLevel = nil
+        self.tapOwner = nil
         generation &+= 1
         lock.unlock()
-        if port != nil || source != nil { EventTapPort.release(port: port, source: source) }
+        if port != nil || source != nil {
+            let drained = EventTapPort.release(port: port, source: source)
+            if drained {
+                owner?.release()
+            } else if owner != nil {
+                AppLogger.shared.write(
+                    "MAC MICROPHONE KEY_MONITOR phase=stop_deferred result=owner_retained reason=tap_thread_unresponsive tap=\(tapLevel)"
+                )
+            }
+        } else {
+            owner?.release()
+        }
         if port != nil {
             AppLogger.shared.write("MAC MICROPHONE KEY_MONITOR phase=completed result=stopped tap=\(tapLevel)")
         }
+    }
+
+    private func currentGeneration() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
     }
 
     func observe(type: CGEventType, event: CGEvent) {
@@ -161,7 +191,7 @@ final class MacMicrophoneVoiceKeyMonitor {
         guard port != nil, let pressed = Self.physicalEdge(type: type, event: event, mode: mode) else { return }
         let observedAt = ProcessInfo.processInfo.systemUptime
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.generation == generation else { return }
+            guard let self, self.currentGeneration() == generation else { return }
             self.onEdge(pressed, observedAt)
         }
     }

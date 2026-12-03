@@ -145,10 +145,7 @@ final class TranscriptArchiveStore {
                 {
                     let localDateKey = fileURL.deletingPathExtension().lastPathComponent
                     guard Self.isLocalDateKey(localDateKey) else {
-                        log(
-                            "TRANSCRIPT ARCHIVE read_skipped reason=invalid_date " +
-                                "application_key=\(applicationKey)"
-                        )
+                        log("TRANSCRIPT ARCHIVE read_skipped reason=invalid_date")
                         continue
                     }
                     let dayFile: TranscriptDayFile
@@ -157,7 +154,7 @@ final class TranscriptArchiveStore {
                     } catch {
                         log(
                             "TRANSCRIPT ARCHIVE read_failed reason=decode " +
-                                "application_key=\(applicationKey) date=\(localDateKey) " +
+                                "date=\(localDateKey) " +
                                 AppLogger.errorFields(error)
                         )
                         continue
@@ -165,21 +162,21 @@ final class TranscriptArchiveStore {
                     guard dayFile.formatVersion == TranscriptDayFile.currentFormatVersion else {
                         log(
                             "TRANSCRIPT ARCHIVE read_skipped reason=unsupported_format " +
-                                "application_key=\(applicationKey) date=\(localDateKey)"
+                                "date=\(localDateKey)"
                         )
                         continue
                     }
                     guard dayFile.applicationKey == applicationKey else {
                         log(
                             "TRANSCRIPT ARCHIVE read_skipped reason=application_key_mismatch " +
-                                "application_key=\(applicationKey) date=\(localDateKey)"
+                                "date=\(localDateKey)"
                         )
                         continue
                     }
                     guard dayFile.localDateKey == localDateKey else {
                         log(
                             "TRANSCRIPT ARCHIVE read_skipped reason=date_mismatch " +
-                                "application_key=\(applicationKey) date=\(localDateKey)"
+                                "date=\(localDateKey)"
                         )
                         continue
                     }
@@ -191,7 +188,7 @@ final class TranscriptArchiveStore {
                     if validRecords.count != dayFile.records.count {
                         log(
                             "TRANSCRIPT ARCHIVE records_skipped reason=invalid_record " +
-                                "application_key=\(applicationKey) date=\(localDateKey) " +
+                                "date=\(localDateKey) " +
                                 "count=\(dayFile.records.count - validRecords.count)"
                         )
                     }

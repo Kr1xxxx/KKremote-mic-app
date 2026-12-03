@@ -49,11 +49,12 @@ download_artifact() {
     echo "unable to resolve GitHub token for artifact download" >&2
     exit 1
   }
-  curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
-    -H "Authorization: Bearer $token" \
-    -H 'Accept: application/vnd.github+json' \
-    "https://api.github.com/repos/$REPOSITORY/actions/artifacts/$artifact_id/zip" \
-    --output "$destination"
+  printf 'header = "Authorization: Bearer %s"\n' "$token" | \
+    curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+      --config - \
+      -H 'Accept: application/vnd.github+json' \
+      "https://api.github.com/repos/$REPOSITORY/actions/artifacts/$artifact_id/zip" \
+      --output "$destination"
 }
 
 run_json="$($GH_BIN api "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT")"

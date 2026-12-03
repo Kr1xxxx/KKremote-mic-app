@@ -7,9 +7,16 @@ if [[ "${EUID}" -ne 0 ]]; then
   exec sudo "$0" "$@"
 fi
 
-if [[ ! -d "$DESTINATION" ]]; then
+if [[ ! -d "$DESTINATION" && ! -L "$DESTINATION" ]]; then
   print "Driver is not installed: $DESTINATION"
   exit 0
+fi
+
+DRIVER_PLIST="$DESTINATION/Contents/Info.plist"
+if [[ -L "$DESTINATION" || -L "$DRIVER_PLIST" || ! -f "$DRIVER_PLIST" ]] || \
+   [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$DRIVER_PLIST" 2>/dev/null || true)" != "com.hd838a.MiRemoteV2ch" ]]; then
+  print -u2 "Refusing to remove unverified path: $DESTINATION"
+  exit 1
 fi
 
 rm -rf -- "$DESTINATION"

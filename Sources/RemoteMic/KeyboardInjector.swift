@@ -933,7 +933,7 @@ enum KeyboardInjector {
     ) {
         guard let url = applicationURL(application) else {
             AppLogger.shared.write(
-                "APP ACTION unavailable bundle=\(application.bundleIdentifier) custom=true"
+                "APP ACTION unavailable app_scope=custom custom=true"
             )
             completion?(false)
             return
@@ -942,7 +942,7 @@ enum KeyboardInjector {
         // clears the web composer's focus for about two seconds.
         if let frontmost = frontmostApplication(), frontmost.bundleIdentifier == application.bundleIdentifier {
             AppLogger.shared.write(
-                "APP ACTION skipped bundle=\(application.bundleIdentifier) reason=already_frontmost custom=true"
+                "APP ACTION skipped app_scope=custom reason=already_frontmost custom=true"
             )
             guard focusAllowed else {
                 logCustomApplicationFocusSkipped(application)
@@ -961,14 +961,14 @@ enum KeyboardInjector {
         applicationOpener(url, application) { processIdentifier, error in
             if let error {
                 AppLogger.shared.write(
-                    "APP ACTION failed bundle=\(application.bundleIdentifier) custom=true " +
+                    "APP ACTION failed app_scope=custom custom=true " +
                         AppLogger.errorFields(error)
                 )
                 completion?(false)
                 return
             }
             AppLogger.shared.write(
-                "APP ACTION opened bundle=\(application.bundleIdentifier) custom=true"
+                "APP ACTION opened app_scope=custom custom=true"
             )
             guard focusAllowed else {
                 logCustomApplicationFocusSkipped(application)
@@ -988,7 +988,7 @@ enum KeyboardInjector {
         _ application: CustomApplicationProfile
     ) {
         AppLogger.shared.write(
-            "APP ACTION focus skipped bundle=\(application.bundleIdentifier) " +
+            "APP ACTION focus skipped app_scope=custom " +
                 "custom=true reason=verification_pending"
         )
     }
@@ -1051,7 +1051,7 @@ enum KeyboardInjector {
             if applicationIsFrontmost(processIdentifier) {
                 guard isAccessibilityTrusted else {
                     AppLogger.shared.write(
-                        "APP FOCUS skipped bundle=\(application.bundleIdentifier) " +
+                        "APP FOCUS skipped app_scope=custom " +
                             "method=custom reason=not_trusted"
                     )
                     return
@@ -1063,7 +1063,7 @@ enum KeyboardInjector {
                     if let shortcut = application.focusShortcut {
                         postKey(code: CGKeyCode(shortcut.keyCode), flags: shortcut.cgEventFlags)
                         AppLogger.shared.write(
-                            "APP FOCUS succeeded bundle=\(application.bundleIdentifier) " +
+                            "APP FOCUS succeeded app_scope=custom " +
                                 "method=custom_shortcut"
                         )
                         return
@@ -1076,7 +1076,7 @@ enum KeyboardInjector {
                        )
                     {
                         AppLogger.shared.write(
-                            "APP FOCUS succeeded bundle=\(application.bundleIdentifier) " +
+                            "APP FOCUS succeeded app_scope=custom " +
                                 "method=custom_accessibility"
                         )
                         return
@@ -1094,7 +1094,7 @@ enum KeyboardInjector {
                 )
             } else if focusRequests.isCurrent(requestID) {
                 AppLogger.shared.write(
-                    "APP FOCUS failed bundle=\(application.bundleIdentifier) " +
+                    "APP FOCUS failed app_scope=custom " +
                         "method=custom reason=target_not_focused"
                 )
             }
@@ -2436,13 +2436,40 @@ enum KeyboardInjector {
         ]
         candidates.append(contentsOf: (environment["PATH"] ?? "")
             .split(separator: ":")
-            .map { URL(fileURLWithPath: String($0), isDirectory: true).appendingPathComponent("cmux") })
+            .map(String.init)
+            .filter { $0.hasPrefix("/") }
+            .map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("cmux") })
         candidates.append(contentsOf: [
             URL(fileURLWithPath: "/opt/homebrew/bin/cmux"),
             URL(fileURLWithPath: "/usr/local/bin/cmux"),
         ])
 
         return candidates.first { fileManager.isExecutableFile(atPath: $0.path) }
+    }
+
+    private final class CmuxOutputBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private let maxBytes: Int
+        private var data = Data()
+
+        init(maxBytes: Int) {
+            self.maxBytes = maxBytes
+        }
+
+        func append(_ chunk: Data) {
+            lock.lock()
+            if data.count < maxBytes {
+                let remaining = maxBytes - data.count
+                data.append(chunk.prefix(remaining))
+            }
+            lock.unlock()
+        }
+
+        func snapshot() -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return data
+        }
     }
 
     private static func runCmuxCommand(
@@ -2453,6 +2480,8 @@ enum KeyboardInjector {
         let process = Process()
         let standardOutput = Pipe()
         let completion = DispatchSemaphore(value: 0)
+        let readGroup = DispatchGroup()
+        let outputBuffer = CmuxOutputBuffer(maxBytes: 256 * 1_024)
         process.executableURL = executableURL
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
@@ -2466,18 +2495,31 @@ enum KeyboardInjector {
             return CmuxCommandResult(terminationStatus: -1, standardOutput: Data(), timedOut: false)
         }
 
+        let readHandle = standardOutput.fileHandleForReading
+        readGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { readGroup.leave() }
+            while true {
+                guard let chunk = try? readHandle.read(upToCount: 65_536), !chunk.isEmpty else { break }
+                outputBuffer.append(chunk)
+            }
+        }
+
         if completion.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             if completion.wait(timeout: .now() + .milliseconds(100)) == .timedOut, process.isRunning {
                 Darwin.kill(process.processIdentifier, SIGKILL)
                 _ = completion.wait(timeout: .now() + .milliseconds(100))
             }
+            try? readHandle.close()
+            _ = readGroup.wait(timeout: .now() + .milliseconds(100))
             return CmuxCommandResult(terminationStatus: -1, standardOutput: Data(), timedOut: true)
         }
 
+        _ = readGroup.wait(timeout: .now() + .milliseconds(250))
         return CmuxCommandResult(
             terminationStatus: process.terminationStatus,
-            standardOutput: standardOutput.fileHandleForReading.readDataToEndOfFile(),
+            standardOutput: outputBuffer.snapshot(),
             timedOut: false
         )
     }

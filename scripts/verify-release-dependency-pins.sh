@@ -105,6 +105,8 @@ RELEASE_CRITICAL_WORKFLOWS=(
   "$CONTROL_ROOT/.github/workflows/mac-private-ci.yml"
   "$CONTROL_ROOT/.github/workflows/mac-preview-publication.yml"
   "$CONTROL_ROOT/.github/workflows/mac-stable-promote.yml"
+  "$CONTROL_ROOT/.github/workflows/sync-release-history-labels.yml"
+  "$CONTROL_ROOT/.github/workflows/update-star-history.yml"
 )
 CREDENTIAL_REPOSITORIES=(
   "ReleaseNotarySecrets|HD838A/remotemic-notary-secrets|5baaeaf56f6cd5fbd0fb0e08c9290077ba8b5b5d"

@@ -797,7 +797,8 @@ enum VirtualAudioConnectionLifecyclePolicy {
         testToneActive: Bool,
         systemSuspended: Bool,
         idleBridgeReleaseDue: Bool = false,
-        onboardingPreparationActive: Bool = false
+        onboardingPreparationActive: Bool = false,
+        hasConnectedVoiceSource: Bool = false
     ) -> Bool {
         if bluetoothVoiceActive || mobileVoiceActive || testToneActive {
             return true
@@ -808,7 +809,8 @@ enum VirtualAudioConnectionLifecyclePolicy {
         if onboardingPreparationActive && !systemSuspended {
             return true
         }
-        return readyBluetoothBridgeCount > 0 && !systemSuspended && !idleBridgeReleaseDue
+        return (readyBluetoothBridgeCount > 0 || hasConnectedVoiceSource) &&
+            !systemSuspended && !idleBridgeReleaseDue
     }
 
     static func shouldScheduleRelease(
@@ -846,6 +848,33 @@ enum VirtualAudioRecoveryPolicy {
         configurationHealthy: Bool
     ) -> Bool {
         details == "properties=default_system_output" && configurationHealthy
+    }
+
+    /// Unrelated CoreAudio hardware changes (e.g. AirPods/USB/HDMI output switches)
+    /// should not tear down an explicitly bound virtual output whose target device is
+    /// still present and running healthily.
+    static func shouldIgnoreHealthyHardwareChange(
+        reason: String,
+        selectedDeviceAvailable: Bool,
+        boundToSelectedDevice: Bool?,
+        configurationHealthy: Bool
+    ) -> Bool {
+        reason == "hardware_change" &&
+            selectedDeviceAvailable &&
+            boundToSelectedDevice == true &&
+            configurationHealthy
+    }
+
+    static func debounceDelay(
+        reason: String,
+        hasActiveAudioSource: Bool,
+        pendingVoiceBufferCount: Int
+    ) -> TimeInterval {
+        if reason == "engine_configuration_change",
+           hasActiveAudioSource || pendingVoiceBufferCount > 0 {
+            return 0.15
+        }
+        return 1.0
     }
 }
 
@@ -1578,6 +1607,21 @@ final class VirtualAudioOutput {
             self.playbackLock.unlock()
             // A preceding stop or explicit flush already accounted for an interrupted buffer.
             guard isCurrent, let player = self.player else { return }
+            let engineRunning = self.engine?.isRunning == true
+            var playerPlaying = player.isPlaying
+            if engineRunning && !playerPlaying {
+                playerPlaying = AudioPlayerNodeSafety.play(player)
+            }
+            guard engineRunning && playerPlaying else {
+                self.accountForUnplayableScheduledBuffer(
+                    sampleCount: sampleCount,
+                    generation: generation,
+                    deliveryGeneration: deliveryGeneration,
+                    engineRunning: engineRunning,
+                    playerPlaying: playerPlaying
+                )
+                return
+            }
             player.scheduleBuffer(
                 buffer,
                 at: nil,
@@ -1592,6 +1636,76 @@ final class VirtualAudioOutput {
             }
         }
         return true
+    }
+
+    private func accountForUnplayableScheduledBuffer(
+        sampleCount: Int,
+        generation: UInt64,
+        deliveryGeneration: Int,
+        engineRunning: Bool,
+        playerPlaying: Bool
+    ) {
+        var interruptedDrains: [DrainRequest] = []
+        var interruptedContexts: [String] = []
+        var wasCurrent = false
+        playbackLock.lock()
+        if generation == playbackGeneration {
+            wasCurrent = true
+            pendingVoiceBufferCount = max(0, pendingVoiceBufferCount - 1)
+            pendingVoiceSampleCount = max(0, pendingVoiceSampleCount - sampleCount)
+            playbackCounters.interruptedBuffers += 1
+            playbackCounters.interruptedSamples += sampleCount
+            playbackCountersByDeliveryGeneration[deliveryGeneration, default: .init()].interruptedBuffers += 1
+            playbackCountersByDeliveryGeneration[deliveryGeneration, default: .init()].interruptedSamples += sampleCount
+            if var pending = pendingByDeliveryGeneration[deliveryGeneration] {
+                pending.buffers = max(0, pending.buffers - 1)
+                pending.samples = max(0, pending.samples - sampleCount)
+                if pending.buffers == 0 && pending.samples == 0 {
+                    pendingByDeliveryGeneration.removeValue(forKey: deliveryGeneration)
+                } else {
+                    pendingByDeliveryGeneration[deliveryGeneration] = pending
+                }
+            }
+            if pendingVoiceBufferCount == 0 {
+                interruptedContexts = pendingDrainLogContexts
+                pendingDrainLogContexts.removeAll()
+                if !drainRequests.isEmpty {
+                    interruptedDrains = drainRequests
+                    drainRequests.removeAll(keepingCapacity: true)
+                    drainGeneration &+= 1
+                }
+            }
+        }
+        playbackLock.unlock()
+        guard wasCurrent else { return }
+        for context in interruptedContexts {
+            AppLogger.shared.write("AUDIO PLAYBACK interrupted \(context)")
+        }
+        updateOutputState {
+            $0.ready = false
+            $0.healthy = false
+            $0.engineRunning = engineRunning
+            $0.playerPlaying = playerPlaying
+        }
+        logger(
+            "AUDIO WRITE interrupted reason=engine_not_running " +
+                "samples=\(sampleCount) engine_running=\(engineRunning) " +
+                "player_playing=\(playerPlaying)"
+        )
+        if !interruptedDrains.isEmpty {
+            completeDrainRequests(
+                interruptedDrains,
+                outcome: .forced,
+                phase: "completed",
+                result: "forced",
+                reason: "engine_not_running",
+                pendingBuffers: 0,
+                pendingSamples: 0,
+                interruptedBuffers: 1,
+                interruptedSamples: sampleCount
+            )
+        }
+        onConfigurationChange?()
     }
 
     func endSession() {

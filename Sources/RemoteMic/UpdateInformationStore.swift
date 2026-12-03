@@ -97,19 +97,50 @@ enum UpdateFeedResolver {
         )
     }
 
-    private static func loadFeedData(from url: URL) async throws -> Data {
+    private static func isAllowedUpdateHost(_ url: URL, requestedURL: URL) -> Bool {
+        let scheme = url.scheme?.lowercased()
+        let host = url.host?.lowercased()
+        if scheme == "https",
+           let host,
+           ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "raw.githubusercontent.com", "download.sayall.app"].contains(host) {
+            return true
+        }
+        if requestedURL.scheme?.lowercased() == "http",
+           requestedURL.host?.lowercased() == "127.0.0.1",
+           scheme == "http",
+           host == "127.0.0.1" {
+            return true
+        }
+        return false
+    }
+
+    fileprivate static func boundedData(from url: URL, maximumBytes: Int) async throws -> Data {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 30
         request.setValue("RemoteMic", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let response = response as? HTTPURLResponse,
-              response.statusCode == 200,
-              data.count <= maximumFeedSize
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        guard let http = response as? HTTPURLResponse,
+              http.statusCode == 200,
+              http.url.map({ isAllowedUpdateHost($0, requestedURL: url) }) ?? true
         else {
             throw UpdateFeedResolutionError.invalidResponse
         }
+        if http.expectedContentLength > Int64(maximumBytes) {
+            throw UpdateFeedResolutionError.invalidResponse
+        }
+        var data = Data()
+        for try await byte in bytes {
+            if data.count >= maximumBytes {
+                throw UpdateFeedResolutionError.invalidResponse
+            }
+            data.append(byte)
+        }
         return data
+    }
+
+    private static func loadFeedData(from url: URL) async throws -> Data {
+        try await boundedData(from: url, maximumBytes: maximumFeedSize)
     }
 
     private static func resolvedFeed(
@@ -177,8 +208,8 @@ enum UpdateReleaseNotes {
         for updateArchiveURL: URL,
         localeIdentifier: String
     ) -> URL? {
-        guard updateArchiveURL.scheme == "https",
-              let host = updateArchiveURL.host,
+        guard updateArchiveURL.scheme?.lowercased() == "https",
+              let host = updateArchiveURL.host?.lowercased(),
               ["github.com", "download.sayall.app"].contains(host),
               updateArchiveURL.pathExtension.lowercased() == "zip"
         else { return nil }
@@ -205,16 +236,11 @@ enum UpdateReleaseNotes {
     }
 
     static func load(from url: URL) async throws -> String {
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 30
-        request.setValue("RemoteMic", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let response = response as? HTTPURLResponse,
-              response.statusCode == 200,
-              data.count <= maximumDownloadSize,
-              let text = String(data: data, encoding: .utf8)
-        else {
+        let data = try await UpdateFeedResolver.boundedData(
+            from: url,
+            maximumBytes: maximumDownloadSize
+        )
+        guard let text = String(data: data, encoding: .utf8) else {
             throw UpdateFeedResolutionError.invalidResponse
         }
         return text

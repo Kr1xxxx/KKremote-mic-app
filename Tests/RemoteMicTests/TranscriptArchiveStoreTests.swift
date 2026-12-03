@@ -154,10 +154,11 @@ struct TranscriptArchiveStoreTests {
         #expect(logs.contains {
             $0.contains("TRANSCRIPT ARCHIVE read_failed") &&
                 $0.contains("reason=decode") &&
-                $0.contains("application_key=com.example.editor") &&
                 $0.contains("date=2026-08-29")
         })
-        #expect(logs.allSatisfy { !$0.contains("private transcript body") })
+        #expect(logs.allSatisfy {
+            !$0.contains("private transcript body") && !$0.contains("com.example.editor")
+        })
         try FileManager.default.trashItem(at: root, resultingItemURL: nil)
     }
 

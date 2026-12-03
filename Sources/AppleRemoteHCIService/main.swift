@@ -96,8 +96,8 @@ private final class HCIConfigurationStore {
             try movePreferencesToSystemTrash()
         }
         try restoreAuthorizationRight(from: state)
-        try reloadBluetoothDaemon()
         try writeState(.inactive)
+        try reloadBluetoothDaemon()
     }
 
     func sealAuthorizationRight() throws {
@@ -278,6 +278,7 @@ private final class HCIServiceCoordinator {
     private let lock = NSLock()
     private let store = HCIConfigurationStore()
     private var leaseState = AppleRemoteHCILeaseState()
+    private var unsealedLeaseCount = 0
 
     func recoverAtStartup() {
         do {
@@ -296,6 +297,7 @@ private final class HCIServiceCoordinator {
         defer { lock.unlock() }
         do {
             try leaseState.acquire { try store.enable() }
+            unsealedLeaseCount += 1
             serviceLog("lease_acquired active_leases=\(leaseState.activeLeaseCount)")
             return true
         } catch {
@@ -307,11 +309,19 @@ private final class HCIServiceCoordinator {
         }
     }
 
-    func release() -> Bool {
+    func release(wasSealed: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         do {
             try leaseState.release { try store.restore() }
+            if !wasSealed, unsealedLeaseCount > 0 {
+                unsealedLeaseCount -= 1
+            }
+            if leaseState.activeLeaseCount == 0 {
+                unsealedLeaseCount = 0
+            } else if !wasSealed, unsealedLeaseCount == 0 {
+                try? store.sealAuthorizationRight()
+            }
             serviceLog("lease_released active_leases=\(leaseState.activeLeaseCount)")
             return true
         } catch {
@@ -327,8 +337,14 @@ private final class HCIServiceCoordinator {
         lock.lock()
         defer { lock.unlock() }
         guard leaseState.activeLeaseCount > 0 else { return false }
+        if unsealedLeaseCount > 1 {
+            unsealedLeaseCount -= 1
+            serviceLog("authorization_right phase=sealed result=deferred_for_concurrent_lease")
+            return true
+        }
         do {
             try store.sealAuthorizationRight()
+            unsealedLeaseCount = 0
             serviceLog("authorization_right phase=sealed result=restored")
             return true
         } catch {
@@ -365,9 +381,14 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
     private let coordinator: HCIServiceCoordinator
     private let lock = NSLock()
     private var hasLease = false
+    private var hasSealedLease = false
 
     init(coordinator: HCIServiceCoordinator) {
         self.coordinator = coordinator
+    }
+
+    deinit {
+        _ = releaseLeaseIfNeeded()
     }
 
     func prepareConfiguration(reply: @escaping (Bool, String) -> Void) {
@@ -383,6 +404,7 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
             return
         }
         hasLease = true
+        hasSealedLease = false
         reply(true, "ready")
     }
 
@@ -393,13 +415,19 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
 
     func sealAuthorizationRight(reply: @escaping (Bool, String) -> Void) {
         lock.lock()
-        let canSeal = hasLease
-        lock.unlock()
-        guard canSeal else {
+        guard hasLease else {
+            lock.unlock()
             reply(false, "configuration_not_prepared")
             return
         }
+        if hasSealedLease {
+            lock.unlock()
+            reply(true, "sealed")
+            return
+        }
         let sealed = coordinator.sealAuthorizationRight()
+        if sealed { hasSealedLease = true }
+        lock.unlock()
         reply(sealed, sealed ? "sealed" : "authorization_restore_failed")
     }
 
@@ -407,13 +435,22 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
         lock.lock()
         defer { lock.unlock() }
         guard hasLease else { return true }
-        let released = coordinator.release()
-        if released { hasLease = false }
+        let released = coordinator.release(wasSealed: hasSealedLease)
+        if released {
+            hasLease = false
+            hasSealedLease = false
+        }
         return released
     }
 }
 
 private final class HCIService: NSObject, NSXPCListenerDelegate {
+    static let clientCodeSigningRequirement = """
+    identifier "\(AppleRemoteHCIConstants.expectedClientIdentifier)" and \
+    anchor apple generic and \
+    certificate leaf[subject.OU] = "\(AppleRemoteHCIConstants.expectedTeamIdentifier)"
+    """
+
     private let coordinator = HCIServiceCoordinator()
 
     override init() {
@@ -425,94 +462,21 @@ private final class HCIService: NSObject, NSXPCListenerDelegate {
         _ listener: NSXPCListener,
         shouldAcceptNewConnection connection: NSXPCConnection
     ) -> Bool {
-        guard let trustFailure = clientTrustFailure(connection) else {
-            let handler = HCIRequestHandler(coordinator: coordinator)
-            connection.exportedInterface = NSXPCInterface(
-                with: AppleRemoteHCIServiceProtocol.self
-            )
-            connection.exportedObject = handler
-            connection.invalidationHandler = { [weak handler] in
-                _ = handler?.releaseLeaseIfNeeded()
-            }
-            connection.interruptionHandler = { [weak handler] in
-                _ = handler?.releaseLeaseIfNeeded()
-            }
-            connection.resume()
-            serviceLog("connection_accepted result=trusted_client")
-            return true
-        }
-        serviceLog("connection_rejected reason=\(trustFailure)")
-        return false
-    }
-
-    private func clientTrustFailure(_ connection: NSXPCConnection) -> String? {
-        let attributes = [
-            kSecGuestAttributePid: NSNumber(value: connection.processIdentifier)
-        ] as CFDictionary
-        var code: SecCode?
-        let guestStatus = SecCodeCopyGuestWithAttributes(nil, attributes, [], &code)
-        guard guestStatus == errSecSuccess, let code else {
-            return "guest_code_lookup_\(guestStatus)"
-        }
-        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        let pathLength = proc_pidpath(
-            connection.processIdentifier,
-            &pathBuffer,
-            UInt32(pathBuffer.count)
+        let handler = HCIRequestHandler(coordinator: coordinator)
+        connection.setCodeSigningRequirement(Self.clientCodeSigningRequirement)
+        connection.exportedInterface = NSXPCInterface(
+            with: AppleRemoteHCIServiceProtocol.self
         )
-        guard pathLength > 0 else {
-            return "client_path_lookup_failed"
+        connection.exportedObject = handler
+        connection.invalidationHandler = {
+            _ = handler.releaseLeaseIfNeeded()
         }
-        var staticCode: SecStaticCode?
-        let staticStatus = SecStaticCodeCreateWithPath(
-            URL(fileURLWithPath: String(cString: pathBuffer)) as CFURL,
-            [],
-            &staticCode
-        )
-        guard staticStatus == errSecSuccess, let staticCode else {
-            return "static_code_create_\(staticStatus)"
+        connection.interruptionHandler = {
+            _ = handler.releaseLeaseIfNeeded()
         }
-        var information: CFDictionary?
-        let signingStatus = SecCodeCopySigningInformation(
-            staticCode,
-            SecCSFlags(rawValue: kSecCSSigningInformation),
-            &information
-        )
-        guard signingStatus == errSecSuccess,
-              let values = information as? [String: Any]
-        else {
-            return "signing_information_\(signingStatus)"
-        }
-        let identifier = values[kSecCodeInfoIdentifier as String] as? String
-        guard identifier == AppleRemoteHCIConstants.expectedClientIdentifier else {
-            return "identifier_mismatch"
-        }
-        let teamIdentifier = values[kSecCodeInfoTeamIdentifier as String] as? String
-        guard let teamIdentifier else {
-            return "adhoc_signature"
-        }
-        guard teamIdentifier == AppleRemoteHCIConstants.expectedTeamIdentifier else {
-            return "team_mismatch"
-        }
-        let requirementText = """
-        identifier "\(AppleRemoteHCIConstants.expectedClientIdentifier)" and \
-        anchor apple generic and \
-        certificate leaf[subject.OU] = "\(AppleRemoteHCIConstants.expectedTeamIdentifier)"
-        """
-        var requirement: SecRequirement?
-        let requirementStatus = SecRequirementCreateWithString(
-            requirementText as CFString,
-            [],
-            &requirement
-        )
-        guard requirementStatus == errSecSuccess, let requirement else {
-            return "requirement_create_\(requirementStatus)"
-        }
-        let validityStatus = SecCodeCheckValidity(code, [], requirement)
-        guard validityStatus == errSecSuccess else {
-            return "requirement_validation_\(validityStatus)"
-        }
-        return nil
+        connection.resume()
+        serviceLog("connection_accepted result=trusted_client")
+        return true
     }
 }
 
@@ -543,6 +507,7 @@ private let service = HCIService()
 private let listener = NSXPCListener(
     machServiceName: AppleRemoteHCIConstants.machServiceName
 )
+listener.setConnectionCodeSigningRequirement(HCIService.clientCodeSigningRequirement)
 listener.delegate = service
 listener.resume()
 RunLoop.main.run()

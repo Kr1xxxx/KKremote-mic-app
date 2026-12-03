@@ -1009,8 +1009,14 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    private let trustedPhoneIdentityLock = NSLock()
+    private var trustedPhoneIdentitySnapshot: Set<String> = []
+
     @Published private(set) var trustedPhoneIdentityFingerprints: Set<String> {
         didSet {
+            trustedPhoneIdentityLock.lock()
+            trustedPhoneIdentitySnapshot = trustedPhoneIdentityFingerprints
+            trustedPhoneIdentityLock.unlock()
             defaults.set(
                 trustedPhoneIdentityFingerprints.sorted(),
                 forKey: Keys.trustedPhoneIdentityFingerprints
@@ -1402,9 +1408,11 @@ final class AppSettings: ObservableObject {
                 corrupted: &corruptedKeys
             ) ?? []
         )
-        trustedPhoneIdentityFingerprints = Set(
+        let loadedTrustedPhoneIdentities = Set(
             defaults.stringArray(forKey: Keys.trustedPhoneIdentityFingerprints) ?? []
         )
+        trustedPhoneIdentityFingerprints = loadedTrustedPhoneIdentities
+        trustedPhoneIdentitySnapshot = loadedTrustedPhoneIdentities
         onboardingCompletedVersion = defaults.integer(forKey: Keys.onboardingCompletedVersion)
         let persistedOnboardingStep = defaults.string(forKey: Keys.onboardingStep)
             .flatMap(OnboardingStep.init(rawValue:))
@@ -3362,7 +3370,9 @@ final class AppSettings: ObservableObject {
     }
 
     func isPhoneIdentityTrusted(_ fingerprint: String) -> Bool {
-        trustedPhoneIdentityFingerprints.contains(fingerprint)
+        trustedPhoneIdentityLock.lock()
+        defer { trustedPhoneIdentityLock.unlock() }
+        return trustedPhoneIdentitySnapshot.contains(fingerprint)
     }
 
     func trustPhoneIdentity(_ fingerprint: String) {
@@ -3570,7 +3580,8 @@ final class AppSettings: ObservableObject {
     func validatedCompleteConfigurationSnapshot(_ data: Data) throws -> Data {
         guard data.count <= MacConfigurationBackup.maximumBytes,
               var envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = envelope["configuration"], let preferencesRaw = envelope["preferences"],
+              let raw = envelope["configuration"], JSONSerialization.isValidJSONObject(raw),
+              let preferencesRaw = envelope["preferences"], JSONSerialization.isValidJSONObject(preferencesRaw),
               let pending = envelope["pendingApplications"] as? [String]
         else { throw AppConfigurationError.invalidValues }
         let configuration = try Self.validatedConfiguration(from: JSONSerialization.data(withJSONObject: raw))
@@ -3639,6 +3650,9 @@ final class AppSettings: ObservableObject {
         envelope["preferences"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences))
         envelope["selectedRemoteProfileID"] = preferences.selectedRemoteProfileID?.uuidString ?? ""
         if let phrases = envelope.removeValue(forKey: "commonPhrases") {
+            guard JSONSerialization.isValidJSONObject(phrases) else {
+                throw AppConfigurationError.invalidValues
+            }
             envelope["supplement"] = try JSONSerialization.data(withJSONObject: phrases, options: [.sortedKeys]).base64EncodedString()
         }
         if let supplement = envelope["supplement"] as? String {
@@ -3697,12 +3711,20 @@ final class AppSettings: ObservableObject {
 
     func applyPortableLocalSnapshot(_ data: Data) throws {
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let configuration = envelope["configuration"],
+              let configuration = envelope["configuration"], JSONSerialization.isValidJSONObject(configuration),
               let pending = envelope["pendingApplications"] as? [String]
         else { throw AppConfigurationError.invalidValues }
-        let preferences = try envelope["preferences"].map {
-            try JSONDecoder().decode(CompleteConfigurationPreferences.self,
-                from: JSONSerialization.data(withJSONObject: $0))
+        let preferences: CompleteConfigurationPreferences?
+        if let rawPreferences = envelope["preferences"] {
+            guard JSONSerialization.isValidJSONObject(rawPreferences) else {
+                throw AppConfigurationError.invalidValues
+            }
+            preferences = try JSONDecoder().decode(
+                CompleteConfigurationPreferences.self,
+                from: JSONSerialization.data(withJSONObject: rawPreferences)
+            )
+        } else {
+            preferences = nil
         }
         guard preferences != nil
             || envelope["selectedRemoteProfileID"] as? String == (selectedRemoteProfileID?.uuidString ?? "")

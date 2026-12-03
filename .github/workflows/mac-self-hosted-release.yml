@@ -1,0 +1,319 @@
+name: Self-Hosted Unsigned Auto-Update Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (defaults to v<CFBundleShortVersionString>)"
+        required: false
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-self-hosted-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_and_publish:
+    name: Build ad-hoc SayAll + Sparkle EdDSA appcast
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Resolve release metadata and Sparkle EdDSA public key
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+          CONFIGURED_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+        run: |
+          set -euo pipefail
+          version="$(plutil -extract CFBundleShortVersionString raw -o - Resources/Info.plist)"
+          build="$(plutil -extract CFBundleVersion raw -o - Resources/Info.plist)"
+          if [[ -n "${INPUT_TAG:-}" ]]; then
+            tag="$INPUT_TAG"
+          elif [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$version"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $tag" >&2
+            exit 1
+          fi
+          should_publish="true"
+          if [[ "${GITHUB_EVENT_NAME:-}" == "push" && "${GITHUB_REF_TYPE:-}" == "branch" ]]; then
+            existing_assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            if printf '%s\n' "$existing_assets" | grep -Fxq "SayAll-${version}-${build}.zip" && \
+               printf '%s\n' "$existing_assets" | grep -Fxq "SayAll-${version}-${build}-Intel.zip" && \
+               printf '%s\n' "$existing_assets" | grep -Fxq "appcast.xml"; then
+              should_publish="false"
+              echo "Release $tag already contains SayAll-${version}-${build}; skipping automatic publish."
+            fi
+          fi
+          if [[ "$should_publish" != "true" ]]; then
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "${SPARKLE_PRIVATE_ED_KEY:-}" ]]; then
+            echo "Missing required repository secret SPARKLE_PRIVATE_ED_KEY (base64 32-byte Ed25519 seed)" >&2
+            exit 1
+          fi
+          public_ed_key="$(printf '%s' "$SPARKLE_PRIVATE_ED_KEY" | swift -e '
+            import CryptoKit
+            import Foundation
+            let raw = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8)?
+              .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let seed = Data(base64Encoded: raw), seed.count == 32 else {
+              fputs("SPARKLE_PRIVATE_ED_KEY must be a base64-encoded 32-byte Ed25519 seed\n", stderr)
+              exit(1)
+            }
+            let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+            print(key.publicKey.rawRepresentation.base64EncodedString())
+          ')"
+          if [[ -n "${CONFIGURED_PUBLIC_ED_KEY:-}" && "$CONFIGURED_PUBLIC_ED_KEY" != "$public_ed_key" ]]; then
+            echo "Repository variable SPARKLE_PUBLIC_ED_KEY does not match SPARKLE_PRIVATE_ED_KEY" >&2
+            exit 1
+          fi
+          prerelease="false"
+          if [[ "${INPUT_PRERELEASE:-false}" == "true" || "$tag" == *-* ]]; then
+            prerelease="true"
+          fi
+          {
+            echo "should_publish=true"
+            echo "version=$version"
+            echo "build=$build"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+            echo "public_ed_key=$public_ed_key"
+            echo "arm_feed_url=https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast.xml"
+            echo "intel_feed_url=https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-intel.xml"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release target: tag=$tag version=$version build=$build prerelease=$prerelease"
+
+      - name: Ensure macOS build tools
+        if: steps.meta.outputs.should_publish == 'true'
+        run: |
+          command -v rg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep
+
+      - name: Build Apple Silicon ad-hoc app
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          RELEASE_VARIANT: apple-silicon
+          SAYALL_PRIVATE_PLATFORM_MODE: public
+          CODE_SIGN_IDENTITY: "-"
+          REMOTE_MIC_BUILD_SCRATCH_PATH: ${{ github.workspace }}/.build
+          SAYALL_UPDATE_FEED_URL: ${{ steps.meta.outputs.arm_feed_url }}
+          SAYALL_SPARKLE_PUBLIC_ED_KEY: ${{ steps.meta.outputs.public_ed_key }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD: ${{ steps.meta.outputs.build }}
+        run: |
+          set -euo pipefail
+          ./scripts/build-app.sh
+          ./scripts/verify-app.sh dist/SayAll.app
+          mkdir -p release-assets
+          ditto -c -k --sequesterRsrc --keepParent \
+            dist/SayAll.app \
+            "release-assets/SayAll-${VERSION}-${BUILD}.zip"
+
+      - name: Build Intel ad-hoc app
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          RELEASE_VARIANT: intel
+          SAYALL_PRIVATE_PLATFORM_MODE: public
+          CODE_SIGN_IDENTITY: "-"
+          REMOTE_MIC_BUILD_SCRATCH_PATH: ${{ github.workspace }}/.build
+          SAYALL_UPDATE_FEED_URL: ${{ steps.meta.outputs.intel_feed_url }}
+          SAYALL_SPARKLE_PUBLIC_ED_KEY: ${{ steps.meta.outputs.public_ed_key }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD: ${{ steps.meta.outputs.build }}
+        run: |
+          set -euo pipefail
+          ./scripts/build-app.sh
+          ./scripts/verify-app.sh dist/intel/SayAll.app
+          mkdir -p release-assets
+          ditto -c -k --sequesterRsrc --keepParent \
+            dist/intel/SayAll.app \
+            "release-assets/SayAll-${VERSION}-${BUILD}-Intel.zip"
+
+      - name: Sign archives with Sparkle EdDSA and generate appcasts
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD: ${{ steps.meta.outputs.build }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+          BUILD_SCRATCH_PATH: ${{ github.workspace }}/.build
+        run: |
+          set -euo pipefail
+          sign_update="$(find "$BUILD_SCRATCH_PATH/artifacts" -name sign_update -type f -perm -u+x | head -n 1)"
+          if [[ -z "$sign_update" || ! -x "$sign_update" ]]; then
+            echo "Could not locate Sparkle sign_update binary under $BUILD_SCRATCH_PATH/artifacts" >&2
+            exit 1
+          fi
+          key_file="$(mktemp "${RUNNER_TEMP}/sparkle-ed-key.XXXXXX")"
+          cleanup() { rm -f "$key_file"; }
+          trap cleanup EXIT
+          chmod 600 "$key_file"
+          printf '%s\n' "$SPARKLE_PRIVATE_ED_KEY" > "$key_file"
+
+          arm_zip="release-assets/SayAll-${VERSION}-${BUILD}.zip"
+          intel_zip="release-assets/SayAll-${VERSION}-${BUILD}-Intel.zip"
+
+          sign_and_verify() {
+            local archive="$1"
+            local output sig
+            output="$("$sign_update" --ed-key-file "$key_file" "$archive")"
+            sig="$(python3 -c '
+          import re, sys
+          m = re.search(r"sparkle:edSignature=\"([A-Za-z0-9+/=]+)\"", sys.argv[1])
+          assert m and re.fullmatch(r"[A-Za-z0-9+/]{86}==", m.group(1)), f"unexpected sign_update output: {sys.argv[1]}"
+          print(m.group(1))
+          ' "$output")"
+            "$sign_update" --ed-key-file "$key_file" --verify "$archive" "$sig" >/dev/null
+            printf '%s' "$sig"
+          }
+
+          arm_sig="$(sign_and_verify "$arm_zip")"
+          intel_sig="$(sign_and_verify "$intel_zip")"
+
+          python3 - "$VERSION" "$BUILD" "$TAG" "$GITHUB_REPOSITORY" "$arm_zip" "$arm_sig" "$intel_zip" "$intel_sig" <<'PY'
+          import datetime, email.utils, hashlib, os, pathlib, re, sys
+          from xml.sax.saxutils import escape
+
+          version, build, tag, repo, arm_zip, arm_sig, intel_zip, intel_sig = sys.argv[1:9]
+          out_dir = pathlib.Path("release-assets")
+          pub_date = email.utils.format_datetime(datetime.datetime.now(datetime.timezone.utc))
+
+          def extract_notes(path: pathlib.Path, fallback: str) -> str:
+              if not path.is_file():
+                  return fallback
+              lines = path.read_text(encoding="utf-8").splitlines()
+              collecting = False
+              captured = []
+              header_re = re.compile(rf"^##\s+{re.escape(version)}(?:\b|\s|（|\()")
+              for line in lines:
+                  if line.startswith("## "):
+                      if collecting:
+                          break
+                      if header_re.match(line):
+                          collecting = True
+                          continue
+                  elif collecting:
+                      stripped = line.strip()
+                      if stripped:
+                          captured.append(stripped)
+              return "\n".join(captured) + "\n" if captured else fallback
+
+          zh_notes = extract_notes(
+              pathlib.Path("Resources/zh-Hans.lproj/ReleaseHistory.md"),
+              f"- SayAll {version} ({build}) 自托管无付费签名自动更新版本。\n",
+          )
+          en_notes = extract_notes(
+              pathlib.Path("Resources/en.lproj/ReleaseHistory.md"),
+              f"- SayAll {version} ({build}) self-hosted ad-hoc Sparkle EdDSA release.\n",
+          )
+          (out_dir / f"SayAll-{version}-{build}.zh.txt").write_text(zh_notes, encoding="utf-8")
+          (out_dir / f"SayAll-{version}-{build}.en.txt").write_text(en_notes, encoding="utf-8")
+
+          def write_appcast(filename: str, archive_path: str, signature: str, min_os: str, title_suffix: str) -> None:
+              archive = pathlib.Path(archive_path)
+              length = archive.stat().st_size
+              url = f"https://github.com/{repo}/releases/download/{tag}/{archive.name}"
+              description_html = "<br/>".join(
+                  escape(line.lstrip("-• ").strip())
+                  for line in zh_notes.splitlines()
+                  if line.strip()
+              )
+              xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <channel>
+              <title>SayAll Updates{escape(title_suffix)}</title>
+              <link>https://github.com/{escape(repo)}/releases</link>
+              <description>Self-hosted Sparkle EdDSA updates for SayAll</description>
+              <language>zh-Hans</language>
+              <item>
+                <title>SayAll {escape(version)}</title>
+                <pubDate>{escape(pub_date)}</pubDate>
+                <sparkle:version>{escape(build)}</sparkle:version>
+                <sparkle:shortVersionString>{escape(version)}</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>{escape(min_os)}</sparkle:minimumSystemVersion>
+                <description><![CDATA[<p>{description_html}</p>]]></description>
+                <enclosure url="{escape(url)}" length="{length}" type="application/octet-stream" sparkle:edSignature="{escape(signature)}" />
+              </item>
+            </channel>
+          </rss>
+          """
+              (out_dir / filename).write_text(xml, encoding="utf-8")
+
+          write_appcast("appcast.xml", arm_zip, arm_sig, "14.0", "")
+          write_appcast("appcast-intel.xml", intel_zip, intel_sig, "13.0", " (Intel)")
+
+          checksums = []
+          for asset in sorted(out_dir.iterdir()):
+              if asset.is_file() and asset.name != "SHA256SUMS.txt":
+                  digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+                  checksums.append(f"{digest}  {asset.name}")
+          (out_dir / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+
+          release_body = f"""## SayAll {version} ({build}) — 自托管无付费签名版本
+
+          ### 更新内容
+          {zh_notes}
+          ### 首次安装说明（无 Apple 付费签名）
+          - **Apple Silicon (M 系列)**：下载 `SayAll-{version}-{build}.zip`
+          - **Intel Mac**：下载 `SayAll-{version}-{build}-Intel.zip`
+          - 解压后将 `SayAll.app` 拖入 `/Applications`，首次运行前在终端执行一次解除隔离属性：
+            ```bash
+            xattr -cr /Applications/SayAll.app
+            ```
+          - **后续升级**：本安装包已内置指向本仓库 GitHub Releases 的 `SUFeedURL` 与自托管 Sparkle EdDSA 公钥（`SUPublicEDKey`），后续发布新版本后可在 App 内直接“检查更新”一键自动升级，无需再次手动下载。
+          """
+          pathlib.Path("release-notes.md").write_text(release_body, encoding="utf-8")
+          PY
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD: ${{ steps.meta.outputs.build }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "SayAll ${VERSION} (${BUILD})" \
+              --notes-file release-notes.md
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            flags=()
+            if [[ "$PRERELEASE" == "true" ]]; then
+              flags+=(--prerelease)
+            else
+              flags+=(--latest)
+            fi
+            gh release create "$TAG" release-assets/* \
+              --title "SayAll ${VERSION} (${BUILD})" \
+              --notes-file release-notes.md \
+              "${flags[@]}"
+          fi

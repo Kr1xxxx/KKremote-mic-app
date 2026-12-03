@@ -40,6 +40,8 @@ DOCK_TILE_FAILED=0
 CONSOLE_USER=""
 CONSOLE_UID=""
 CONSOLE_HOME=""
+TRASH_ROOT=""
+SYSTEM_TRASH_ROOT=""
 
 uses_chinese_locale() {
   local locale="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
@@ -124,11 +126,10 @@ queue_owned_driver_naming() {
 }
 
 queue_owned_hci_service() {
+  local requirement="identifier \"$HCI_SERVICE_LABEL\" and anchor apple generic and certificate leaf[subject.OU] = \"L3QHLDRPAY\""
   if [[ -e "$HCI_SERVICE_DESTINATION" || -L "$HCI_SERVICE_DESTINATION" ]]; then
-    if [[ ! -x "$HCI_SERVICE_DESTINATION" ]] || \
-       ! /usr/bin/codesign --verify --strict "$HCI_SERVICE_DESTINATION" >/dev/null 2>&1 || \
-       [[ "$(/usr/bin/codesign -dvv "$HCI_SERVICE_DESTINATION" 2>&1 | \
-         /usr/bin/sed -n 's/^Identifier=//p')" != "$HCI_SERVICE_LABEL" ]]; then
+    if [[ -L "$HCI_SERVICE_DESTINATION" || ! -f "$HCI_SERVICE_DESTINATION" || ! -x "$HCI_SERVICE_DESTINATION" ]] || \
+       ! /usr/bin/codesign --verify --strict -R "=$requirement" "$HCI_SERVICE_DESTINATION" >/dev/null 2>&1; then
       HCI_SERVICE_UNOWNED=1
       installer_message \
         "Apple Remote 系统服务无法确认为无线麦组件，卸载器已保留它。" \
@@ -142,7 +143,7 @@ queue_owned_hci_service() {
   fi
 
   if [[ -e "$HCI_SERVICE_PLIST" || -L "$HCI_SERVICE_PLIST" ]]; then
-    if [[ ! -f "$HCI_SERVICE_PLIST" ]] || \
+    if [[ -L "$HCI_SERVICE_PLIST" || ! -f "$HCI_SERVICE_PLIST" ]] || \
        [[ "$(/usr/bin/plutil -extract Label raw -o - "$HCI_SERVICE_PLIST" 2>/dev/null || true)" != \
          "$HCI_SERVICE_LABEL" ]]; then
       HCI_SERVICE_UNOWNED=1
@@ -164,8 +165,33 @@ queue_owned_hci_service() {
   fi
 }
 
+prepare_root_trash_directory() {
+  local target_dir="$1"
+  if [[ "$target_dir" != /* || "$target_dir" == "/" || "$target_dir" == *'/../'* || "$target_dir" == *'/..' ]]; then
+    return 1
+  fi
+  if [[ -L "$target_dir" || -L "${target_dir:h}" ]]; then
+    return 1
+  fi
+  if [[ ! -d "$target_dir" ]]; then
+    /bin/mkdir -p -m 700 -- "$target_dir" || return 1
+  fi
+  if [[ -L "$target_dir" || ! -d "$target_dir" ]]; then
+    return 1
+  fi
+  /usr/sbin/chown -h 0:0 "$target_dir" || return 1
+  /bin/chmod 700 "$target_dir" || return 1
+}
+
 prepare_trash_root() {
-  local console_user console_uid user_home trash_created=0
+  local console_user console_uid user_home
+
+  if [[ "$TARGET_VOLUME" == "/" ]]; then
+    SYSTEM_TRASH_ROOT="/private/var/root/.Trash"
+  else
+    SYSTEM_TRASH_ROOT="${TARGET_VOLUME%/}/.Trashes/0"
+  fi
+  prepare_root_trash_directory "$SYSTEM_TRASH_ROOT" || return 1
 
   console_user="$(/usr/bin/stat -f '%Su' /dev/console)"
   if [[ "$console_user" != "root" && "$console_user" != "loginwindow" ]] && \
@@ -178,31 +204,49 @@ prepare_trash_root() {
   fi
 
   if [[ "$TARGET_VOLUME" == "/" && "$user_home" == /* && "$user_home" != "/" && \
-        "$user_home" != *'/../'* && "$user_home" != *'/..' ]]; then
+        "$user_home" != *'/../'* && "$user_home" != *'/..' && ! -L "$user_home" ]]; then
     TRASH_ROOT="${TARGET_VOLUME%/}$user_home/.Trash"
     CONSOLE_USER="$console_user"
     CONSOLE_UID="$console_uid"
     CONSOLE_HOME="$user_home"
+    if [[ -L "$TRASH_ROOT" ]]; then
+      return 1
+    fi
+    if [[ ! -d "$TRASH_ROOT" ]]; then
+      run_as_console_user /bin/mkdir -m 700 -- "$TRASH_ROOT" || return 1
+    fi
+    if [[ -L "$TRASH_ROOT" || ! -d "$TRASH_ROOT" ]]; then
+      return 1
+    fi
   else
     TRASH_ROOT="${TARGET_VOLUME%/}/.Trashes/$console_uid"
-  fi
-  if [[ "$TRASH_ROOT" != /* || "$TRASH_ROOT" == "/" || "$console_uid" != <-> ]]; then
-    return 1
-  fi
-  if [[ ! -d "$TRASH_ROOT" ]]; then
-    /bin/mkdir -p -- "$TRASH_ROOT" || return 1
-    trash_created=1
-  fi
-  if [[ "$trash_created" -eq 1 ]]; then
-    /usr/sbin/chown "$console_uid" "$TRASH_ROOT" || return 1
-    /bin/chmod 700 "$TRASH_ROOT" || return 1
+    if [[ "$TRASH_ROOT" != /* || "$TRASH_ROOT" == "/" || "$console_uid" != <-> ]]; then
+      return 1
+    fi
+    if [[ -L "$TRASH_ROOT" || -L "${TRASH_ROOT:h}" ]]; then
+      return 1
+    fi
+    if [[ ! -d "$TRASH_ROOT" ]]; then
+      /bin/mkdir -p -m 700 -- "$TRASH_ROOT" || return 1
+      [[ ! -L "$TRASH_ROOT" ]] || return 1
+      /usr/sbin/chown -h "$console_uid" "$TRASH_ROOT" || return 1
+      /bin/chmod 700 "$TRASH_ROOT" || return 1
+    fi
+    if [[ -L "$TRASH_ROOT" || ! -d "$TRASH_ROOT" ]]; then
+      return 1
+    fi
   fi
 }
 
 trash_destination_for_item() {
   local label="$1"
+  local kind="${2:-system}"
+  local base_trash="$SYSTEM_TRASH_ROOT"
   local stem extension candidate counter=0
 
+  if [[ "$kind" == "app" ]]; then
+    base_trash="$TRASH_ROOT"
+  fi
   case "$label" in
     *.app) stem="${label%.app}"; extension=".app" ;;
     *.driver) stem="${label%.driver}"; extension=".driver" ;;
@@ -211,10 +255,10 @@ trash_destination_for_item() {
     *.state) stem="${label%.state}"; extension=".state" ;;
     *) return 1 ;;
   esac
-  candidate="$TRASH_ROOT/$stem (uninstalled $UNINSTALL_TOKEN)$extension"
+  candidate="$base_trash/$stem (uninstalled $UNINSTALL_TOKEN)$extension"
   while [[ -e "$candidate" || -L "$candidate" ]]; do
     counter=$((counter + 1))
-    candidate="$TRASH_ROOT/$stem (uninstalled $UNINSTALL_TOKEN-$counter)$extension"
+    candidate="$base_trash/$stem (uninstalled $UNINSTALL_TOKEN-$counter)$extension"
   done
   print -r -- "$candidate"
 }
@@ -222,7 +266,14 @@ trash_destination_for_item() {
 rollback_moved_items() {
   local index
   for (( index=MOVED_COUNT; index>=1; index-- )); do
-    if ! /bin/mv -n -- "${ITEM_DESTINATIONS[$index]}" "${ITEM_SOURCES[$index]}"; then
+    if [[ "${ITEM_KINDS[$index]}" == "app" && "$TRASH_ROOT" != "$SYSTEM_TRASH_ROOT" ]]; then
+      installer_message \
+        "为防止跨权限恢复，${ITEM_LABELS[$index]} 已保留在废纸篓 ${ITEM_DESTINATIONS[$index]} 中，可手动放回应用程序。" \
+        "For safety, ${ITEM_LABELS[$index]} remains in Trash at ${ITEM_DESTINATIONS[$index]} and can be restored manually." >&2
+      continue
+    fi
+    if [[ -L "${ITEM_DESTINATIONS[$index]}" ]] || \
+       ! /bin/mv -n -- "${ITEM_DESTINATIONS[$index]}" "${ITEM_SOURCES[$index]}"; then
       installer_message \
         "无法自动恢复 ${ITEM_LABELS[$index]}；它仍保留在废纸篓 ${ITEM_DESTINATIONS[$index]} 中。" \
         "${ITEM_LABELS[$index]} could not be restored automatically and remains in Trash at ${ITEM_DESTINATIONS[$index]}." >&2
@@ -240,6 +291,7 @@ decode_dock_url() {
   url="${url#file://}"
   url="${url#localhost}"
   url="${url%/}"
+  url="${url//\\/\\\\}"
   print -r -- "$(printf '%b' "${url//\%/\\x}")"
 }
 
@@ -403,7 +455,7 @@ if [[ "$TARGET_VOLUME" == "/" ]]; then
 fi
 
 for (( index=1; index<=${#ITEM_SOURCES[@]}; index++ )); do
-  ITEM_DESTINATIONS+=("$(trash_destination_for_item "${ITEM_LABELS[$index]}")")
+  ITEM_DESTINATIONS+=("$(trash_destination_for_item "${ITEM_LABELS[$index]}" "${ITEM_KINDS[$index]}")")
   if /bin/mv -n -- "${ITEM_SOURCES[$index]}" "${ITEM_DESTINATIONS[$index]}" && \
      [[ ! -e "${ITEM_SOURCES[$index]}" && ! -L "${ITEM_SOURCES[$index]}" ]] && \
      [[ -e "${ITEM_DESTINATIONS[$index]}" || -L "${ITEM_DESTINATIONS[$index]}" ]]; then

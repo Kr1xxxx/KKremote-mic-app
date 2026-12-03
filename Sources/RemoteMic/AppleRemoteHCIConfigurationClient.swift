@@ -8,6 +8,7 @@ final class AppleRemoteHCIConfigurationClient {
         case failed(String)
     }
 
+    private let lock = NSLock()
     private var connection: NSXPCConnection?
     private var prepared = false
 
@@ -16,9 +17,12 @@ final class AppleRemoteHCIConfigurationClient {
     }
 
     func prepare(completion: @escaping (Result) -> Void) {
-        guard connection == nil else {
+        lock.lock()
+        if connection != nil {
+            let wasPrepared = prepared
+            lock.unlock()
             completion(.failed(
-                prepared
+                wasPrepared
                     ? "configuration_already_prepared"
                     : "configuration_in_progress"
             ))
@@ -28,6 +32,10 @@ final class AppleRemoteHCIConfigurationClient {
             machServiceName: AppleRemoteHCIConstants.machServiceName,
             options: .privileged
         )
+        self.connection = connection
+        self.prepared = false
+        lock.unlock()
+
         AppLogger.shared.write(
             "APPLE REMOTE HCI XPC phase=connecting service=present " +
                 Self.clientSignatureDiagnostic()
@@ -35,18 +43,31 @@ final class AppleRemoteHCIConfigurationClient {
         connection.remoteObjectInterface = NSXPCInterface(
             with: AppleRemoteHCIServiceProtocol.self
         )
-        connection.invalidationHandler = { [weak self] in
+        connection.invalidationHandler = { [weak self, weak connection] in
             AppLogger.shared.write("APPLE REMOTE HCI XPC phase=invalidated")
-            self?.connection = nil
-            self?.prepared = false
+            guard let self else { return }
+            self.lock.lock()
+            if self.connection === connection {
+                self.connection = nil
+                self.prepared = false
+            }
+            self.lock.unlock()
         }
-        connection.interruptionHandler = { [weak self] in
+        connection.interruptionHandler = { [weak self, weak connection] in
             AppLogger.shared.write("APPLE REMOTE HCI XPC phase=interrupted")
-            self?.connection = nil
-            self?.prepared = false
+            guard let self else { return }
+            self.lock.lock()
+            let shouldInvalidate = self.connection === connection
+            if shouldInvalidate {
+                self.connection = nil
+                self.prepared = false
+            }
+            self.lock.unlock()
+            if shouldInvalidate {
+                connection?.invalidate()
+            }
         }
         connection.resume()
-        self.connection = connection
 
         let latch = CompletionLatch()
         let remote = connection.remoteObjectProxyWithErrorHandler { error in
@@ -65,9 +86,15 @@ final class AppleRemoteHCIConfigurationClient {
             }
             return
         }
-        helper.prepareConfiguration { [weak self] succeeded, status in
+        helper.prepareConfiguration { [weak self, weak connection] succeeded, status in
             guard latch.claim() else { return }
-            self?.prepared = succeeded
+            if let self {
+                self.lock.lock()
+                if self.connection === connection {
+                    self.prepared = succeeded
+                }
+                self.lock.unlock()
+            }
             completion(succeeded ? .ready : .failed(status))
         }
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 8) {
@@ -104,24 +131,47 @@ final class AppleRemoteHCIConfigurationClient {
     }
 
     func stop() {
-        guard let connection else { return }
-        if prepared,
-           let helper = connection.remoteObjectProxyWithErrorHandler({ _ in })
-            as? AppleRemoteHCIServiceProtocol {
-            helper.releaseConfiguration { _, _ in }
-        }
+        lock.lock()
+        let activeConnection = connection
+        let wasPrepared = prepared
+        connection = nil
         prepared = false
-        self.connection = nil
-        connection.invalidate()
+        lock.unlock()
+
+        guard let activeConnection else { return }
+        guard wasPrepared else {
+            activeConnection.invalidate()
+            return
+        }
+        let latch = CompletionLatch()
+        let finishInvalidation: () -> Void = {
+            guard latch.claim() else { return }
+            activeConnection.invalidate()
+        }
+        if let helper = activeConnection.remoteObjectProxyWithErrorHandler({ _ in
+            finishInvalidation()
+        }) as? AppleRemoteHCIServiceProtocol {
+            helper.releaseConfiguration { _, _ in
+                finishInvalidation()
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) {
+                finishInvalidation()
+            }
+        } else {
+            finishInvalidation()
+        }
     }
 
     func sealAuthorizationRight(completion: @escaping (Bool) -> Void) {
-        guard let connection else {
+        lock.lock()
+        let activeConnection = connection
+        lock.unlock()
+        guard let activeConnection else {
             completion(false)
             return
         }
         let latch = CompletionLatch()
-        let remote = connection.remoteObjectProxyWithErrorHandler { _ in
+        let remote = activeConnection.remoteObjectProxyWithErrorHandler { _ in
             guard latch.claim() else { return }
             completion(false)
         }
