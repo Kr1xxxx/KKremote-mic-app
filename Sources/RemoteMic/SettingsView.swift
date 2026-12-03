@@ -954,11 +954,12 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ZStack {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        return ZStack {
             HStack(spacing: 0) {
                 sidebar
                     .frame(width: sidebarWidth)
-                Color(nsColor: .separatorColor)
+                palette.headerDivider
                     .frame(width: 1)
                     .frame(maxHeight: .infinity)
                     .ignoresSafeArea(.container, edges: .top)
@@ -1134,6 +1135,10 @@ struct SettingsView: View {
         )
     }
 
+    private var sidebarBrandTitle: String {
+        AppBrandIdentity.current.displayName
+    }
+
     /// 侧边栏宽度只由最宽的一行（或页头）决定，文字左右留白保持相等。
     private var sidebarWidth: CGFloat {
         let rowLabelWidths = visibleSections.map { section in
@@ -1146,7 +1151,7 @@ struct SettingsView: View {
             ) ? 12 : 0)
         }
         return SettingsPageBehavior.sidebarWidth(
-            headerTitleWidth: SettingsPageBehavior.sidebarHeaderTextWidth("SayAll"),
+            headerTitleWidth: SettingsPageBehavior.sidebarHeaderTextWidth(sidebarBrandTitle),
             headerVersionWidth: SettingsPageBehavior.sidebarTextWidth(
                 currentVersion,
                 size: SettingsPageBehavior.sidebarHeaderVersionFontSize,
@@ -1174,7 +1179,8 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        return VStack(spacing: 0) {
             WindowDragArea()
                 .frame(height: SettingsPageBehavior.sidebarTopDragHeight)
                 .accessibilityHidden(true)
@@ -1186,14 +1192,16 @@ struct SettingsView: View {
                         width: SettingsPageBehavior.sidebarHeaderIconWidth,
                         height: SettingsPageBehavior.sidebarHeaderIconWidth
                     )
+                    .shadow(color: palette.cardShadow, radius: 3, x: 0, y: 1)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: -2) {
-                    Text(verbatim: "SayAll")
+                    Text(verbatim: sidebarBrandTitle)
                         .font(BrandFont.sidebarTitleFont(size: SettingsPageBehavior.sidebarHeaderTitleFontSize))
+                        .foregroundColor(palette.textPrimary)
                     Text(currentVersion)
                         .font(.system(size: SettingsPageBehavior.sidebarHeaderVersionFontSize))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(palette.textSecondary)
                 }
                 .padding(.top, 6)
             }
@@ -1213,13 +1221,13 @@ struct SettingsView: View {
                 sidebarButton(.statistics)
                     .padding(.vertical, 6)
                     .overlay(alignment: .top) {
-                        Color(nsColor: .separatorColor)
-                            .frame(height: 0.5)
+                        palette.rowDivider
+                            .frame(height: 1)
                             .padding(.horizontal, 12)
                     }
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(palette.headerBackground)
     }
 
     private var supplementalPages: [SupplementalSettingsPage] {
@@ -1238,33 +1246,22 @@ struct SettingsView: View {
 
     private func sidebarButton(_ section: SettingsSection) -> some View {
         let isSelected = (selectedSection == .commonPhrases ? .mapping : selectedSection) == section
-        return Button {
-            selectSidebarSection(section)
-        } label: {
-            SettingsSidebarRow(
-                title: sidebarTitle(section),
-                systemImage: sectionSystemImage(section),
-                showsUpdateBadge: SettingsPageBehavior.showsUpdateBadge(
-                    for: section,
-                    hasUnseenUpdate: updateInformation.hasUnseenUpdate
-                )
-            )
-            .background {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(isSelected ? Color.accentColor.opacity(0.10) : Color.clear)
-            }
-            .padding(.vertical, 2)
-        }
-        .buttonStyle(.plain)
+        let showsUpdateBadge = SettingsPageBehavior.showsUpdateBadge(
+            for: section,
+            hasUnseenUpdate: updateInformation.hasUnseenUpdate
+        )
+        return SettingsSidebarButton(
+            title: sidebarTitle(section),
+            systemImage: sectionSystemImage(section),
+            isSelected: isSelected,
+            showsUpdateBadge: showsUpdateBadge,
+            action: { selectSidebarSection(section) }
+        )
         .compatibilityFocusEffectDisabled()
-        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
         .padding(.horizontal, 6)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(
-            SettingsPageBehavior.showsUpdateBadge(
-                for: section,
-                hasUnseenUpdate: updateInformation.hasUnseenUpdate
-            ) ? Text("settings.update_badge.accessibility_value") : Text("")
+            showsUpdateBadge ? Text("settings.update_badge.accessibility_value") : Text("")
         )
     }
 
@@ -1461,15 +1458,18 @@ struct SettingsView: View {
         @ViewBuilder header: () -> Header,
         @ViewBuilder content: @escaping () -> Content
     ) -> some View {
-        VStack(spacing: 0) {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        return VStack(spacing: 0) {
             // 页头：上 8 / 下 8，标题 24、副标题 13，见产品界面规范「Mac 设置窗口页头」。
             header()
                 .padding(.horizontal, 22)
                 .padding(.top, 8)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.headerBackground)
 
-            Divider()
+            palette.headerDivider
+                .frame(height: 1)
 
             ScrollView(.vertical, showsIndicators: false) {
                 content()
@@ -1477,6 +1477,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .compatibilityScrollEdgeEffect()
+            .background(PopoverPinstripeBackground())
         }
     }
 
@@ -3321,7 +3322,8 @@ struct SettingsView: View {
     private func hardwareMappingPage<HardwareCanvas: View>(
         @ViewBuilder hardwareCanvas: @escaping () -> HardwareCanvas
     ) -> some View {
-        VStack(spacing: 0) {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        return VStack(spacing: 0) {
             // 控制器卡片按底边与页头对齐：卡片高度随控制器和连接状态变化，
             // 只有底边固定在分隔线上，卡片到下方工具行的间距才不会跟着控制器变。
             HStack(alignment: .bottom, spacing: 14) {
@@ -3334,8 +3336,10 @@ struct SettingsView: View {
             .padding(.top, 8)
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.headerBackground)
 
-            Divider()
+            palette.headerDivider
+                .frame(height: 1)
 
             // 方案切换与右侧动作入口固定在页头下方的横带里：它不随内容滚动，宽度等于页面可视宽度，
             // 因此「保存为键位方案 / 编辑」能稳定贴住右边缘，也不会被画布撑出的溢出宽度带出屏幕。
@@ -3536,6 +3540,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .background(PopoverPinstripeBackground())
     }
 
     /// Inline on purpose: an import that quietly dropped an entry must leave a trace the user
@@ -7654,12 +7659,14 @@ struct SettingsView: View {
     }
 
     private var aboutPage: some View {
-        settingsPage(contentPadding: 28) {
+        let brand = AppBrandIdentity.current
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        return settingsPage(contentPadding: 28) {
             PageHeader(title: localization.text("settings.page.title"))
         } content: {
-            CompatibilityGlassContainer(spacing: 0) {
-                VStack(spacing: 0) {
-                    Group {
+            CompatibilityGlassContainer(spacing: 14) {
+                VStack(spacing: 14) {
+                    GlassPanel {
                         HStack(alignment: .top, spacing: 28) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Image(nsImage: appIconCatalog.image(
@@ -7668,8 +7675,9 @@ struct SettingsView: View {
                                     .resizable()
                                     .frame(width: 72, height: 72)
                                     .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-                                Text("app.name")
+                                Text(brand.isMIsay ? brand.displayName : localization.text("app.name"))
                                     .font(BrandFont.font)
+                                    .foregroundColor(palette.textPrimary)
                                 Text("settings.application.tagline")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
@@ -7739,13 +7747,13 @@ struct SettingsView: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.top, 4)
-                        .padding(.bottom, 16)
-                        .overlay(alignment: .bottom) { Divider() }
+                        .padding(.vertical, 4)
                     }
 
                     hardwareAnnouncementPanel
 
+                    GlassPanel {
+                        VStack(spacing: 0) {
                     inlinePermissionsSection
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -8045,6 +8053,8 @@ struct SettingsView: View {
                     inlineDiagnosticsSection
 
                     settingsSupportSection
+                        }
+                    }
                 }
             }
         }
@@ -9050,20 +9060,11 @@ struct CompatibilityButtonStyleModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), SettingsVisualRenderingPolicy.usesNativeGlass {
-            switch style {
-            case .standard:
-                content.buttonStyle(.glass)
-            case .prominent:
-                content.buttonStyle(.glassProminent)
-            }
-        } else {
-            switch style {
-            case .standard:
-                content.buttonStyle(.bordered)
-            case .prominent:
-                content.buttonStyle(.borderedProminent)
-            }
+        switch style {
+        case .standard:
+            content.buttonStyle(PopoverSettingsButtonStyle(isProminent: false))
+        case .prominent:
+            content.buttonStyle(PopoverSettingsButtonStyle(isProminent: true))
         }
     }
 }
@@ -9104,28 +9105,22 @@ private struct CompatibilityRoundedButtonBorderShapeModifier: ViewModifier {
 }
 
 private struct CompatibilityTintedGlassModifier<GlassShape: Shape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     let tint: Color
     let shape: GlassShape
     let interactive: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), SettingsVisualRenderingPolicy.usesNativeGlass {
-            if interactive {
-                content.glassEffect(.clear.tint(tint).interactive(), in: shape)
-            } else {
-                content.glassEffect(.clear.tint(tint), in: shape)
-            }
-        } else {
-            content
-                .background(tint, in: shape)
-                .overlay(
-                    shape.stroke(
-                        Color(nsColor: .separatorColor).opacity(0.45),
-                        lineWidth: 1
-                    )
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        content
+            .background(tint, in: shape)
+            .overlay(
+                shape.stroke(
+                    palette.cardBorder.opacity(colorScheme == .dark ? 0.9 : 0.85),
+                    lineWidth: 1
                 )
-        }
+            )
     }
 }
 
@@ -9164,16 +9159,20 @@ private extension View {
 }
 
 private struct PageHeader: View {
+    @Environment(\.colorScheme) private var colorScheme
     let title: String
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
         Text(title)
             // 设置窗口页头标题的唯一字号，见产品界面规范「Mac 设置窗口页头」。
             .font(.system(size: 24, weight: .semibold))
+            .foregroundColor(palette.textPrimary)
     }
 }
 
 struct GlassPanel<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -9181,46 +9180,46 @@ struct GlassPanel<Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        if #available(macOS 26.0, *), SettingsVisualRenderingPolicy.usesNativeGlass {
-            content
-                .padding(16)
-                .glassEffect(.regular, in: shape)
-        } else if SettingsVisualRenderingPolicy.isScreenshotHarness {
-            content
-                .padding(16)
-                .background(Color(nsColor: .controlBackgroundColor), in: shape)
-                .overlay(
-                    shape.stroke(
-                        Color(nsColor: .separatorColor).opacity(0.45),
-                        lineWidth: 1
-                    )
-                )
-        } else {
-            content
-                .padding(16)
-                .background(.regularMaterial, in: shape)
-                .overlay(
-                    shape.stroke(
-                        Color(nsColor: .separatorColor).opacity(0.45),
-                        lineWidth: 1
-                    )
-                )
-        }
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.cardCornerRadius,
+            style: .continuous
+        )
+        content
+            .padding(16)
+            .background(shape.fill(palette.cardBackground))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(palette.cardBorder, lineWidth: 1))
+            .shadow(
+                color: SettingsVisualRenderingPolicy.isScreenshotHarness ? .clear : palette.cardShadow,
+                radius: colorScheme == .dark ? 5 : 3,
+                x: 0,
+                y: 1
+            )
     }
 }
 
 private struct ProfilePanel<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ViewBuilder let content: Content
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.cardCornerRadius,
+            style: .continuous
+        )
         content
             .padding(16)
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.18))
-            }
+            .background(shape.fill(palette.cardBackground))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(palette.cardBorder, lineWidth: 1))
+            .shadow(
+                color: SettingsVisualRenderingPolicy.isScreenshotHarness ? .clear : palette.cardShadow,
+                radius: colorScheme == .dark ? 5 : 3,
+                x: 0,
+                y: 1
+            )
     }
 }
 
@@ -9743,6 +9742,7 @@ private enum ConfigurationFilePanel {
 }
 
 private struct StatusPill: View {
+    @Environment(\.colorScheme) private var colorScheme
     let text: String
     let tint: Color
 
@@ -9751,8 +9751,15 @@ private struct StatusPill: View {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .compatibilityTintedGlass(tint: tint.opacity(0.14), in: Capsule())
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(tint.opacity(colorScheme == .dark ? 0.18 : 0.12))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(tint.opacity(colorScheme == .dark ? 0.42 : 0.30), lineWidth: 1)
+            )
     }
 }
 

@@ -352,83 +352,142 @@ struct RemoteSilhouetteIcon: View {
 
 struct MIsayBrandMark: View {
     @Environment(\.colorScheme) private var colorScheme
+    var size: CGFloat = 26
 
     var body: some View {
         let isDark = colorScheme == .dark
         let tileGradient = Gradient(
-            colors: isDark
-                ? [Color(red: 0.19, green: 0.22, blue: 0.28), Color(red: 0.10, green: 0.12, blue: 0.16)]
-                : [Color(red: 0.16, green: 0.19, blue: 0.25), Color(red: 0.08, green: 0.10, blue: 0.14)]
+            colors: [
+                Color(popoverHex: 0xF7F6F1),
+                Color(popoverHex: 0xEFECE4),
+                Color(popoverHex: 0xE7E4DA)
+            ]
         )
         let borderColor = isDark
-            ? Color.white.opacity(0.18)
-            : Color.black.opacity(0.16)
-        let archColor = Color.white.opacity(0.95)
-        let accentBlue = Color(red: 0.23, green: 0.51, blue: 0.96)
-        let accentSky = Color(red: 0.49, green: 0.83, blue: 0.99)
+            ? Color.white.opacity(0.24)
+            : Color.black.opacity(0.14)
+        let topRimHighlight = Color.white.opacity(0.75)
+        let stripeColor = Color.black.opacity(0.035)
+        let ringColor = Color.black.opacity(0.09)
+        let archGradient = Gradient(colors: [
+            Color(popoverHex: 0x2B2F37),
+            Color(popoverHex: 0x15171C)
+        ])
+        let accentGlow = Color(red: 0.20, green: 0.58, blue: 1.0)
+        let accentBlue = Color(red: 0.16, green: 0.45, blue: 0.98)
+        let accentCyan = Color(red: 0.36, green: 0.84, blue: 1.0)
+        let accentSpec = Color(red: 0.85, green: 0.97, blue: 1.0)
 
-        Canvas { context, size in
-            let rect = CGRect(origin: .zero, size: size)
-            let tilePath = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 6.5)
-            context.fill(tilePath, with: .linearGradient(tileGradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-            context.stroke(tilePath, with: .color(borderColor), lineWidth: 0.8)
+        Canvas { context, canvasSize in
+            let rect = CGRect(origin: .zero, size: canvasSize)
+            let insetRect = rect.insetBy(dx: 0.5, dy: 0.5)
+            let cornerRadius = canvasSize.width * (7.0 / 26.0)
+            let tilePath = Path(roundedRect: insetRect, cornerRadius: cornerRadius)
 
-            let scale = size.width / 36.0
-            var mPath = Path()
-            mPath.move(to: CGPoint(x: 8.6 * scale, y: 26.2 * scale))
-            mPath.addLine(to: CGPoint(x: 8.6 * scale, y: 14.2 * scale))
-            mPath.addCurve(
-                to: CGPoint(x: 12.1 * scale, y: 12.8 * scale),
-                control1: CGPoint(x: 8.6 * scale, y: 12.2 * scale),
-                control2: CGPoint(x: 10.8 * scale, y: 11.4 * scale)
-            )
-            mPath.addLine(to: CGPoint(x: 18.0 * scale, y: 18.9 * scale))
-            mPath.addLine(to: CGPoint(x: 23.9 * scale, y: 12.8 * scale))
-            mPath.addCurve(
-                to: CGPoint(x: 27.4 * scale, y: 14.2 * scale),
-                control1: CGPoint(x: 25.2 * scale, y: 11.4 * scale),
-                control2: CGPoint(x: 27.4 * scale, y: 12.2 * scale)
-            )
-            mPath.addLine(to: CGPoint(x: 27.4 * scale, y: 26.2 * scale))
-
-            context.stroke(
-                mPath,
-                with: .color(archColor),
-                style: StrokeStyle(lineWidth: 3.2 * scale, lineCap: .round, lineJoin: .round)
-            )
-
-            let pillRect = CGRect(
-                x: 16.35 * scale,
-                y: 21.8 * scale,
-                width: 3.3 * scale,
-                height: 6.0 * scale
-            )
             context.fill(
-                Path(roundedRect: pillRect, cornerRadius: 1.65 * scale),
+                tilePath,
                 with: .linearGradient(
-                    Gradient(colors: [accentSky, accentBlue]),
-                    startPoint: CGPoint(x: pillRect.midX, y: pillRect.minY),
-                    endPoint: CGPoint(x: pillRect.midX, y: pillRect.maxY)
+                    tileGradient,
+                    startPoint: CGPoint(x: canvasSize.width * 0.5, y: 0),
+                    endPoint: CGPoint(x: canvasSize.width * 0.5, y: canvasSize.height)
                 )
             )
 
+            // Subtle warm vertical pinstripes matching the MIsay AppIcon surface.
+            context.drawLayer { layer in
+                layer.clip(to: tilePath)
+                let pitch = max(2.2, canvasSize.width / 10.5)
+                var stripes = Path()
+                var x = pitch * 0.5
+                while x < canvasSize.width {
+                    stripes.addRect(CGRect(x: x, y: 0, width: 0.6, height: canvasSize.height))
+                    x += pitch
+                }
+                layer.fill(stripes, with: .color(stripeColor))
+
+                let rimRect = CGRect(x: 1, y: 0.6, width: canvasSize.width - 2, height: canvasSize.height * 0.16)
+                layer.fill(
+                    Path(rimRect),
+                    with: .linearGradient(
+                        Gradient(colors: [topRimHighlight, Color.clear]),
+                        startPoint: CGPoint(x: canvasSize.width * 0.5, y: 0.6),
+                        endPoint: CGPoint(x: canvasSize.width * 0.5, y: rimRect.maxY)
+                    )
+                )
+            }
+
+            context.stroke(tilePath, with: .color(borderColor), lineWidth: 0.8)
+
+            let scale = canvasSize.width / 36.0
+
+            // Delicate debossed concentric acoustic ring.
+            let ringInset = 4.6 * scale
+            let ringRect = CGRect(
+                x: ringInset,
+                y: ringInset,
+                width: canvasSize.width - ringInset * 2,
+                height: canvasSize.height - ringInset * 2
+            )
+            context.stroke(Path(ellipseIn: ringRect), with: .color(ringColor), lineWidth: 0.7 * scale)
+
+            // Ambient cyan-cobalt glow behind the top orb.
+            let topGlowRect = CGRect(x: 12.4 * scale, y: 4.1 * scale, width: 11.2 * scale, height: 11.2 * scale)
+            context.fill(
+                Path(ellipseIn: topGlowRect),
+                with: .radialGradient(
+                    Gradient(colors: [accentGlow.opacity(0.42), accentGlow.opacity(0.0)]),
+                    center: CGPoint(x: topGlowRect.midX, y: topGlowRect.midY),
+                    startRadius: 0,
+                    endRadius: 5.6 * scale
+                )
+            )
+
+            // Larger sculpted matte-obsidian `M`.
+            var mPath = Path()
+            mPath.move(to: CGPoint(x: 7.4 * scale, y: 27.6 * scale))
+            mPath.addLine(to: CGPoint(x: 7.4 * scale, y: 14.3 * scale))
+            mPath.addCurve(
+                to: CGPoint(x: 11.5 * scale, y: 12.6 * scale),
+                control1: CGPoint(x: 7.4 * scale, y: 11.9 * scale),
+                control2: CGPoint(x: 9.9 * scale, y: 11.0 * scale)
+            )
+            mPath.addLine(to: CGPoint(x: 18.0 * scale, y: 19.6 * scale))
+            mPath.addLine(to: CGPoint(x: 24.5 * scale, y: 12.6 * scale))
+            mPath.addCurve(
+                to: CGPoint(x: 28.6 * scale, y: 14.3 * scale),
+                control1: CGPoint(x: 26.1 * scale, y: 11.0 * scale),
+                control2: CGPoint(x: 28.6 * scale, y: 11.9 * scale)
+            )
+            mPath.addLine(to: CGPoint(x: 28.6 * scale, y: 27.6 * scale))
+
+            context.stroke(
+                mPath,
+                with: .linearGradient(
+                    archGradient,
+                    startPoint: CGPoint(x: canvasSize.width * 0.5, y: 11.0 * scale),
+                    endPoint: CGPoint(x: canvasSize.width * 0.5, y: 29.0 * scale)
+                ),
+                style: StrokeStyle(lineWidth: 3.7 * scale, lineCap: .round, lineJoin: .round)
+            )
+
+            // Luminous upper blue orb cleanly centered above the M V-notch.
             let dotRect = CGRect(
-                x: 15.8 * scale,
-                y: 7.4 * scale,
-                width: 4.4 * scale,
-                height: 4.4 * scale
+                x: 15.65 * scale,
+                y: 7.25 * scale,
+                width: 4.7 * scale,
+                height: 4.7 * scale
             )
             context.fill(
                 Path(ellipseIn: dotRect),
                 with: .radialGradient(
-                    Gradient(colors: [accentSky, accentBlue]),
-                    center: CGPoint(x: dotRect.midX - 0.4 * scale, y: dotRect.midY - 0.4 * scale),
+                    Gradient(colors: [accentSpec, accentCyan, accentBlue]),
+                    center: CGPoint(x: dotRect.midX, y: dotRect.midY - 0.55 * scale),
                     startRadius: 0,
-                    endRadius: 2.6 * scale
+                    endRadius: 2.65 * scale
                 )
             )
         }
-        .frame(width: 26, height: 26)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
@@ -660,6 +719,99 @@ struct PopoverOverflowPillLabel: View {
             .contentShape(shape)
             .onHover { hovering in
                 isHovering = hovering
+            }
+    }
+}
+
+struct PopoverSettingsButtonStyle: ButtonStyle {
+    let isProminent: Bool
+
+    init(isProminent: Bool = false) {
+        self.isProminent = isProminent
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        PopoverSettingsButtonBody(configuration: configuration, isProminent: isProminent)
+    }
+}
+
+private struct PopoverSettingsButtonBody: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    let configuration: ButtonStyleConfiguration
+    let isProminent: Bool
+
+    private var horizontalPadding: CGFloat {
+        switch controlSize {
+        case .mini: return 7
+        case .small: return 9
+        case .large: return 14
+        default: return 11
+        }
+    }
+
+    private var minHeight: CGFloat {
+        switch controlSize {
+        case .mini: return 20
+        case .small: return 24
+        case .large: return 32
+        default: return 27
+        }
+    }
+
+    private var fontSize: CGFloat {
+        switch controlSize {
+        case .mini: return 11
+        case .small: return 12
+        case .large: return 14
+        default: return 12.5
+        }
+    }
+
+    var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.pillCornerRadius,
+            style: .continuous
+        )
+        let isActiveHover = isEnabled && isHovering
+        let isActivePress = isEnabled && configuration.isPressed
+        let backgroundColor: Color = {
+            if isProminent {
+                if colorScheme == .dark {
+                    if isActivePress { return Color(popoverHex: 0x2351BE) }
+                    if isActiveHover { return Color(popoverHex: 0x2B5FD6) }
+                    return Color(popoverHex: 0x336BE6)
+                } else {
+                    if isActivePress { return Color(popoverHex: 0x1C48B0) }
+                    if isActiveHover { return Color(popoverHex: 0x2355C8) }
+                    return Color(popoverHex: 0x2B62DE)
+                }
+            }
+            if isActivePress || isActiveHover {
+                return palette.pillHoverBackground
+            }
+            return palette.pillBackground
+        }()
+        let borderColor: Color = isProminent
+            ? Color.white.opacity(colorScheme == .dark ? 0.16 : 0.22)
+            : palette.pillBorder
+        let foregroundColor: Color = isProminent ? Color.white : palette.textPrimary
+
+        configuration.label
+            .font(.system(size: fontSize, weight: .medium))
+            .foregroundColor(foregroundColor)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minHeight: minHeight)
+            .background(shape.fill(backgroundColor))
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+            .contentShape(shape)
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .onHover { hovering in
+                isHovering = isEnabled && hovering
             }
     }
 }

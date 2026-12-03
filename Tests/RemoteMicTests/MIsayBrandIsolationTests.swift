@@ -237,4 +237,27 @@ struct MIsayBrandIsolationTests {
         #expect(update.tagName == "misay-v2.0.16-501")
         #expect(updateStore.hasUnseenUpdate)
     }
+
+    @Test func settingsViewUsesBrandIdentityAndPopoverTheme() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let settingsSource = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/SettingsView.swift"),
+            encoding: .utf8
+        )
+        let popoverThemeSource = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/PopoverTheme.swift"),
+            encoding: .utf8
+        )
+
+        #expect(!settingsSource.contains("Text(verbatim: \"SayAll\")"))
+        #expect(settingsSource.contains("AppBrandIdentity.current.displayName"))
+        #expect(settingsSource.contains("PopoverPalette(colorScheme: colorScheme)"))
+        #expect(settingsSource.contains("PopoverPinstripeBackground()"))
+        #expect(settingsSource.contains("PopoverSettingsButtonStyle("))
+        #expect(settingsSource.contains("SettingsSidebarButton("))
+        #expect(popoverThemeSource.contains("struct PopoverSettingsButtonStyle: ButtonStyle"))
+    }
 }
