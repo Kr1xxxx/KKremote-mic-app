@@ -519,7 +519,10 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
 
     func application(_ application: NSApplication, open urls: [URL]) {
         if let buttonProfileURL = urls.first(where: {
-            $0.isFileURL && $0.pathExtension.caseInsensitiveCompare("sayall") == .orderedSame
+            $0.isFileURL && (
+                $0.pathExtension.caseInsensitiveCompare("sayall") == .orderedSame ||
+                $0.pathExtension.caseInsensitiveCompare("misay") == .orderedSame
+            )
         }) {
             let request = buttonProfileImportRequests.enqueue(url: buttonProfileURL)
             AppLogger.shared.write(
@@ -1177,7 +1180,12 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         )
     }
 
+    private var effectiveChecksForPreReleaseUpdates: Bool {
+        AppBrandIdentity.current.isMIsay ? false : model.settings.checksForPreReleaseUpdates
+    }
+
     private func observeUpdatePreferences() {
+        guard !AppBrandIdentity.current.isMIsay else { return }
         model.settings.$checksForPreReleaseUpdates
             .removeDuplicates()
             .dropFirst()
@@ -1232,7 +1240,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             )
             return
         }
-        let checksForPreReleaseUpdates = model.settings.checksForPreReleaseUpdates
+        let checksForPreReleaseUpdates = effectiveChecksForPreReleaseUpdates
         guard checksForPreReleaseUpdates else {
             startUpdaterIfNeeded()
             return
@@ -1243,7 +1251,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         guard !updaterStarted else { return }
         let allowAuto = shouldEnableAutomaticUpdateChecks &&
             UpdateCheckPolicy(
-                checksForPreReleaseUpdates: model.settings.checksForPreReleaseUpdates
+                checksForPreReleaseUpdates: effectiveChecksForPreReleaseUpdates
             ).allowsBackgroundUpdatePrompts
         updaterController.updater.automaticallyChecksForUpdates = allowAuto
         if hasConfiguredSelfHostedSparkle {
@@ -1254,7 +1262,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     func feedURLString(for updater: SPUUpdater) -> String? {
-        let includePreRelease = model.settings.checksForPreReleaseUpdates
+        let includePreRelease = effectiveChecksForPreReleaseUpdates
         if let testFeed = UpdateFeedResolver.testInjectedFeed(
             environment: ProcessInfo.processInfo.environment,
             assetName: updateFeedSelection.appcastAssetName,
@@ -1612,7 +1620,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                 if !Task.isCancelled { updateCheckTask = nil }
             }
             updateInformation.beginChecking()
-            let includePreRelease = model.settings.checksForPreReleaseUpdates
+            let includePreRelease = effectiveChecksForPreReleaseUpdates
             let testFeed = UpdateFeedResolver.testInjectedFeed(
                 environment: ProcessInfo.processInfo.environment,
                 assetName: updateFeedSelection.appcastAssetName,

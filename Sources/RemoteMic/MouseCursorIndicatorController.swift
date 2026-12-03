@@ -154,6 +154,17 @@ final class MouseCursorIndicatorController {
     func stop() {
         hasStopped = true
         hide(reason: "app_stop")
+        if Thread.isMainThread {
+            window?.orderOut(nil)
+            window?.contentView = nil
+            window = nil
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.window?.orderOut(nil)
+                self?.window?.contentView = nil
+                self?.window = nil
+            }
+        }
     }
 
     func hide(reason: String) {

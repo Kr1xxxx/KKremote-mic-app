@@ -167,9 +167,7 @@ struct SiriRemoteCursorFeedbackLayout: Equatable {
 }
 
 final class SiriRemoteCursorFeedbackController {
-    private let view = SiriRemoteCursorFeedbackView(
-        frame: NSRect(x: 0, y: 0, width: 104, height: 104)
-    )
+    private var view: SiriRemoteCursorFeedbackView?
     private let logger: (String) -> Void
     private var window: NSPanel?
     private var hideWorkItem: DispatchWorkItem?
@@ -221,9 +219,11 @@ final class SiriRemoteCursorFeedbackController {
             interactionState.pointerMoved()
             hoveredElement = nil
             hoveredCursorLocation = nil
-            view.presentation = .pointer(scale: SiriRemoteCursorFeedbackState.indicatorScale(
-                forSpeed: speed
-            ))
+            if visualFeedbackEnabled {
+                ensureView().presentation = .pointer(scale: SiriRemoteCursorFeedbackState.indicatorScale(
+                    forSpeed: speed
+                ))
+            }
             show(at: NSEvent.mouseLocation, mode: "pointer")
             schedulePointerIdleEvaluation(after: 0.24)
         case let .scrolled(pixels, speed):
@@ -235,11 +235,13 @@ final class SiriRemoteCursorFeedbackController {
                 reversed: scrollArrowReversed
             ) else { return }
             let arrowCount = SiriRemoteCursorFeedbackState.arrowCount(forSpeed: speed)
-            view.presentation = .scroll(
-                direction: direction,
-                arrowCount: arrowCount,
-                scale: SiriRemoteCursorFeedbackState.indicatorScale(forSpeed: speed)
-            )
+            if visualFeedbackEnabled {
+                ensureView().presentation = .scroll(
+                    direction: direction,
+                    arrowCount: arrowCount,
+                    scale: SiriRemoteCursorFeedbackState.indicatorScale(forSpeed: speed)
+                )
+            }
             show(
                 at: NSEvent.mouseLocation,
                 mode: "scroll_\(direction.rawValue)_arrows_\(arrowCount)"
@@ -330,6 +332,19 @@ final class SiriRemoteCursorFeedbackController {
 
     func stop() {
         cancelInteraction(reason: "app_stop")
+        if Thread.isMainThread {
+            window?.orderOut(nil)
+            window?.contentView = nil
+            window = nil
+            view = nil
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.window?.orderOut(nil)
+                self?.window?.contentView = nil
+                self?.window = nil
+                self?.view = nil
+            }
+        }
     }
 
     func cancelInteraction(reason: String) {
@@ -349,11 +364,21 @@ final class SiriRemoteCursorFeedbackController {
         hide(reason: reason)
     }
 
+    private func ensureView() -> SiriRemoteCursorFeedbackView {
+        if let view { return view }
+        let created = SiriRemoteCursorFeedbackView(
+            frame: NSRect(x: 0, y: 0, width: 104, height: 104)
+        )
+        view = created
+        return created
+    }
+
     private func show(at point: NSPoint, mode: String) {
         guard visualFeedbackEnabled else {
             hide(reason: "feedback_hidden")
             return
         }
+        let feedbackView = ensureView()
         if window == nil {
             let panel = NSPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 104, height: 104),
@@ -369,7 +394,7 @@ final class SiriRemoteCursorFeedbackController {
             // 触摸光环也要能显示在 Dock 和菜单栏区域上。
             panel.level = .statusBar
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            panel.contentView = view
+            panel.contentView = feedbackView
             window = panel
         }
         let visibleFrame = NSScreen.screens
@@ -382,7 +407,7 @@ final class SiriRemoteCursorFeedbackController {
         )
         window?.setFrame(layout.frame, display: true)
         window?.orderFrontRegardless()
-        view.needsDisplay = true
+        feedbackView.needsDisplay = true
         if !isFeedbackVisible {
             isFeedbackVisible = true
             logger(

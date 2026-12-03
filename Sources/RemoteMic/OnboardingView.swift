@@ -206,7 +206,6 @@ struct OnboardingView: View {
     @State private var voiceToolAvailability: [OnboardingVoiceTool: OnboardingVoiceToolAvailability] = [:]
     @State private var voiceToolRuntimeState: [OnboardingVoiceTool: OnboardingVoiceToolRuntimeState] = [:]
     @State private var systemFunctionKeyUsage = OnboardingSystemFunctionKeyUsage.current
-    @State private var voiceKeyMigrationSource: VoiceKeyMode?
     @State private var selectedInputMethodGuideStep: Int?
     @State private var completedInputMethodGuideSteps = Set<Int>()
     /// 右栏引导图的放大查看状态，存资源名而不是 `NSImage`：外观切换后按当前
@@ -231,7 +230,6 @@ struct OnboardingView: View {
     @State private var secureInputActive: Bool?
     @State private var secureInputWaitStartedAtUptime: TimeInterval?
     @State private var lastLoggedSecureInputState: Bool?
-    @State private var aiPromptCopyResult: Bool?
     @State private var isPermissionQueryPending = false
     /// 「我已安装 iPhone App」勾选项。和 `selectedInputMethodGuideStep` 一样只在本次向导内有效，
     /// 不写进 `AppSettings`：它确认的是「这台 iPhone 上装过 App」，重进向导时重新确认更安全。
@@ -273,9 +271,6 @@ struct OnboardingView: View {
         _selectedInputMethodGuideStep = State(initialValue: initialInputMethodGuideStep)
         _zoomedGuideImageResourceName = State(initialValue: initialGuideImageZoomResource)
         _didConfirmPhoneAppInstalled = State(initialValue: initialPhoneAppInstalled)
-        _voiceKeyMigrationSource = State(
-            initialValue: model.settings.pendingOnboardingVoiceKeyMigration
-        )
         _showAlternativeControlSources = State(
             initialValue: [.appleCompanion, .webRemote].contains(
                 model.settings.onboardingControlSource
@@ -307,9 +302,9 @@ struct OnboardingView: View {
     private var onboardingStyledLayout: some View {
         ZStack {
             onboardingFrame
-                .accessibilityHidden(isCommunityHelpPresented)
+                .accessibilityHidden(!AppBrandIdentity.current.isMIsay && isCommunityHelpPresented)
 
-            if isCommunityHelpPresented {
+            if !AppBrandIdentity.current.isMIsay, isCommunityHelpPresented {
                 CommunityHelpOverlay(
                     localization: localization,
                     source: .onboarding,
@@ -651,26 +646,28 @@ struct OnboardingView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    onboardingActionButton(id: "community-help", action: {
-                        CommunityHelpLog.write("requested", source: .onboarding)
-                        isCommunityHelpPresented = true
-                    }) {
-                        HStack(alignment: .center, spacing: 6) {
-                            Image(systemName: "qrcode")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Color.accentColor)
-                            Text(verbatim: localization.text("community.help.entry"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
+                    if !AppBrandIdentity.current.isMIsay {
+                        onboardingActionButton(id: "community-help", action: {
+                            CommunityHelpLog.write("requested", source: .onboarding)
+                            isCommunityHelpPresented = true
+                        }) {
+                            HStack(alignment: .center, spacing: 6) {
+                                Image(systemName: "qrcode")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(verbatim: localization.text("community.help.entry"))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.leading)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .accessibilityIdentifier("onboarding.community_help")
                     }
-                    .buttonStyle(.plain)
-                    .focusable(false)
-                    .accessibilityIdentifier("onboarding.community_help")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
@@ -765,10 +762,12 @@ struct OnboardingView: View {
             }
 
             LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 8, alignment: .top),
-                    GridItem(.flexible(), alignment: .top),
-                ],
+                columns: visibleVoiceTools.count == 1
+                    ? [GridItem(.flexible(), alignment: .top)]
+                    : [
+                        GridItem(.flexible(), spacing: 8, alignment: .top),
+                        GridItem(.flexible(), alignment: .top),
+                    ],
                 spacing: 8
             ) {
                 ForEach(visibleVoiceTools) { tool in
@@ -812,92 +811,6 @@ struct OnboardingView: View {
                 gestureModeChoice
             }
 
-        }
-    }
-
-    private var onboardingVoiceKeyControl: some View {
-        let profile = VoiceToolAdapterProfile.profile(for: settings.onboardingVoiceTool)
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                Text(verbatim: localization.text("onboarding.voice_tool.binding.title"))
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer(minLength: 4)
-                onboardingActionButton(id: "voice-binding.recommended") {
-                    selectVoiceBindingPreference(.documentedDefault)
-                } label: {
-                    Label {
-                        Text(verbatim: localization.text("onboarding.voice_tool.binding.recommended"))
-                    } icon: {
-                        Image(systemName: settings.onboardingVoiceBindingPreference == .documentedDefault
-                            ? "checkmark.circle.fill"
-                            : "circle")
-                    }
-                }
-                .buttonStyle(.bordered)
-
-                onboardingActionButton(id: "voice-binding.learn-current") {
-                    selectVoiceBindingPreference(.learnCurrent)
-                } label: {
-                    Label {
-                        Text(verbatim: localization.text("onboarding.voice_tool.binding.learn"))
-                    } icon: {
-                        Image(systemName: settings.onboardingVoiceBindingPreference == .learnCurrent
-                            ? "checkmark.circle.fill"
-                            : "circle")
-                    }
-                }
-                .buttonStyle(.bordered)
-            }
-
-            Text(verbatim: localization.text(
-                settings.onboardingVoiceBindingPreference == .learnCurrent
-                    ? "onboarding.voice_tool.binding.learn_detail"
-                    : "onboarding.voice_tool.binding.recommended_detail"
-            ))
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-
-            if settings.onboardingVoiceBindingPreference == .documentedDefault {
-                Text(defaultBindingSummary(profile: profile))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(profile.evidenceState == .verified ? Color.green : Color.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(10)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    @ViewBuilder
-    private var onboardingVoiceKeyMigrationNotice: some View {
-        if let voiceKeyMigrationSource {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.orange)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(
-                        LocalizedMessage(
-                            "onboarding.voice_key.migration.title",
-                            arguments: [localization.text(voiceKeyMigrationSource.localizationKey)]
-                        ).text(using: localization)
-                    )
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    Text(verbatim: localization.text("onboarding.voice_key.migration.detail"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.orange.opacity(0.35), lineWidth: 1)
-            }
         }
     }
 
@@ -3891,28 +3804,6 @@ struct OnboardingView: View {
         }
     }
 
-    private var aiPromptCopyStatusKey: String {
-        switch aiPromptCopyResult {
-        case true: return "onboarding.welcome.ai_prompt.copied"
-        case false: return "onboarding.welcome.ai_prompt.failed"
-        case nil: return "onboarding.welcome.ai_prompt.action"
-        }
-    }
-
-    private func copyAIAssistantPrompt() {
-        let prompt = OnboardingAIAssistantPrompt.text(for: localization.locale)
-        guard !prompt.isEmpty else {
-            aiPromptCopyResult = false
-            AppLogger.shared.write("ONBOARDING AI_PROMPT copied=false reason=resource_missing")
-            return
-        }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        let copied = pasteboard.setString(prompt, forType: .string)
-        aiPromptCopyResult = copied
-        AppLogger.shared.write("ONBOARDING AI_PROMPT copied=\(copied)")
-    }
-
     private var externalToolExpectedVoiceKeyDiagnosticValue: String {
         guard let plan = proposedPairingPlan else { return "unresolved" }
         return "\(plan.binding.shortcut.rawValue)_\(plan.binding.gestureMode.rawValue)"
@@ -4137,14 +4028,6 @@ struct OnboardingView: View {
         }
     }
 
-    private func remoteAvailabilityIcon(_ availability: OnboardingRemoteAvailability) -> String {
-        switch availability {
-        case .hasRemote: return "appletvremote.gen4.fill"
-        case .noRemote: return "iphone.and.arrow.forward"
-        case .unselected: return "circle"
-        }
-    }
-
     private var systemFunctionKeyAvailable: Bool {
         systemFunctionKeyAvailableOverride ?? (systemFunctionKeyUsage == .available)
     }
@@ -4260,23 +4143,6 @@ struct OnboardingView: View {
         ]
     }
 
-    private func defaultBindingSummary(profile: VoiceToolAdapterProfile) -> String {
-        let descriptions = VoiceGestureMode.allCases.compactMap { mode -> String? in
-            guard let shortcut = profile.defaultShortcutByMode[mode] else { return nil }
-            return "\(localization.text("onboarding.gesture.\(mode.rawValue)")): " +
-                localization.text(shortcut.localizationKey)
-        }
-        if descriptions.isEmpty {
-            return localization.text("onboarding.voice_tool.binding.no_documented_default")
-        }
-        let evidence = localization.text(
-            profile.evidenceState == .verified
-                ? "onboarding.voice_tool.binding.evidence_verified"
-                : "onboarding.voice_tool.binding.evidence_pending"
-        )
-        return descriptions.joined(separator: " · ") + " · " + evidence
-    }
-
     private func onboardingGuideImage(resourceName: String) -> NSImage? {
         let appearance = colorScheme == .dark ? "dark" : "light"
         guard let url = RemoteMicResourceBundle.mainOrDevelopment.url(
@@ -4347,12 +4213,6 @@ struct OnboardingView: View {
         model.setVoiceKeyMode(plan.binding.shortcut)
         model.setVoiceFnTapModeEnabled(plan.fnTapModeEnabled)
         applyChromecastModeIfNeeded(plan)
-    }
-
-    private func enforceOnboardingVoiceKeyPolicy() {
-        if let pending = settings.consumePendingOnboardingVoiceKeyMigration() {
-            voiceKeyMigrationSource = pending
-        }
     }
 
     private func refreshVoiceToolAvailability() {
@@ -4446,19 +4306,6 @@ struct OnboardingView: View {
             shortcutCaptureErrorKey = "onboarding.shortcut_learning.permission_required"
         case .eventTapUnavailable:
             shortcutCaptureErrorKey = "onboarding.shortcut_learning.unavailable"
-        }
-    }
-
-    private func selectRemoteAvailability(_ availability: OnboardingRemoteAvailability) {
-        guard settings.onboardingRemoteAvailability != availability else { return }
-        settings.setOnboardingRemoteAvailability(availability)
-        switch availability {
-        case .hasRemote:
-            selectControlMethod(.physicalRemote)
-        case .noRemote:
-            selectControlMethod(.unselected)
-        case .unselected:
-            break
         }
     }
 
@@ -4699,6 +4546,9 @@ struct OnboardingView: View {
             // that obsolete capture UI in a normal onboarding run.
             if settings.onboardingVoiceBindingPreference != .documentedDefault {
                 settings.setOnboardingVoiceBindingPreference(.documentedDefault)
+            }
+            if AppBrandIdentity.current.isMIsay, settings.onboardingVoiceTool == .unselected {
+                settings.setOnboardingVoiceTool(.doubao)
             }
             refreshVoiceToolAvailability()
             refreshSelectedInputMethodStatus()

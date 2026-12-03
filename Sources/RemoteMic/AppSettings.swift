@@ -977,8 +977,12 @@ final class AppSettings: ObservableObject {
         guard hasPendingUsagePersistence else { return }
         hasPendingUsagePersistence = false
         defaults.set(NSNumber(value: totalButtonPressCount), forKey: Keys.totalButtonPressCount)
+        defaults.set(totalVoiceDuration, forKey: Keys.totalVoiceDuration)
         if let data = try? JSONEncoder().encode(dailyStatistics) {
             defaults.set(data, forKey: Keys.dailyStatistics)
+        }
+        if let data = try? JSONEncoder().encode(voiceSessionRanking) {
+            defaults.set(data, forKey: Keys.voiceSessionRanking)
         }
     }
 
@@ -1006,7 +1010,13 @@ final class AppSettings: ObservableObject {
     }
 
     @Published private(set) var totalVoiceDuration: TimeInterval {
-        didSet { defaults.set(totalVoiceDuration, forKey: Keys.totalVoiceDuration) }
+        didSet {
+            if usagePersistenceDebounce > 0 {
+                scheduleUsagePersistence()
+            } else {
+                defaults.set(totalVoiceDuration, forKey: Keys.totalVoiceDuration)
+            }
+        }
     }
 
     @Published private var dailyStatistics: [String: DailyUsageStatistics] {
@@ -1021,7 +1031,9 @@ final class AppSettings: ObservableObject {
 
     @Published private(set) var voiceSessionRanking: [VoiceSessionUsageRecord] {
         didSet {
-            if let data = try? JSONEncoder().encode(voiceSessionRanking) {
+            if usagePersistenceDebounce > 0 {
+                scheduleUsagePersistence()
+            } else if let data = try? JSONEncoder().encode(voiceSessionRanking) {
                 defaults.set(data, forKey: Keys.voiceSessionRanking)
             }
         }

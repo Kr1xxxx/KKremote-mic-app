@@ -850,11 +850,17 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private let macMicrophoneVoiceKeyMonitor = MacMicrophoneVoiceKeyMonitor()
     private var macMicrophoneMonitoredMode: VoiceKeyMode?
     private var macMicrophoneMonitoredGesture: VoiceGestureMode?
-    private let macMicrophoneCapture = MacMicrophoneCapture()
+    private var hasCreatedMacMicrophoneCapture = false
+    private lazy var macMicrophoneCapture: MacMicrophoneCapture = {
+        hasCreatedMacMicrophoneCapture = true
+        return MacMicrophoneCapture()
+    }()
     private let macMicrophoneHotKey = MacMicrophoneShortcut()
     private var macMicrophoneShortcutSubscription: AnyCancellable?
     private var macMicrophoneDrainCompletion: ((Bool) -> Void)?
+    private var hasCreatedMacMicrophoneSession = false
     private lazy var macMicrophoneSession: MacMicrophoneSessionController = {
+        hasCreatedMacMicrophoneSession = true
         let session = MacMicrophoneSessionController(
             isBusy: { [weak self] in
                 guard let self else { return true }
@@ -862,12 +868,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     self.pendingBluetoothVoiceStartIdentifier != nil || !self.pendingAppleRemoteVoiceStarts.isEmpty ||
                     self.pendingChromecastVoiceStart || self.pendingMobileVoiceStartSource != nil ||
                     self.stoppingMobileVoiceSource != nil || self.longRecordingRequested ||
-                    self.voiceKeyLatch.isHeld || self.voiceFnTapSession.requiresCleanupBeforeMapping
+                    self.voiceKeyLatch.isHeld ||
+                    (self.hasCreatedVoiceFnTapSession && self.voiceFnTapSession.requiresCleanupBeforeMapping)
             },
             prepare: { [weak self] completion in self?.prepareMacMicrophone(completion: completion) },
             startCapture: { [weak self] completion in self?.startMacMicrophoneCapture(completion: completion) },
             stopCapture: { [weak self] completion in
-                guard let self else { completion(); return }
+                guard let self, self.hasCreatedMacMicrophoneCapture else { completion(); return }
                 self.macMicrophoneCapture.stop(completion: completion)
             },
             drain: { [weak self] completion in
@@ -1022,12 +1029,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             controlSource: settings.onboardingControlSource
         )
     }
-    private let phoneRemoteServer = PhoneRemoteServer(logger: { message in
-        AppLogger.shared.write(message)
-    })
-    private let watchBluetoothServer = WatchBluetoothRemoteServer(logger: { message in
-        AppLogger.shared.write(message)
-    })
+    private var hasCreatedPhoneRemoteServer = false
+    private lazy var phoneRemoteServer: PhoneRemoteServer = makePhoneRemoteServer()
+    private var hasCreatedWatchBluetoothServer = false
+    private lazy var watchBluetoothServer: WatchBluetoothRemoteServer = makeWatchBluetoothServer()
     private lazy var nearbyRemoteLifecycle = NearbyRemoteLifecycle(
         start: { [weak self] in
             self?.phoneRemoteServer.start()
@@ -1046,94 +1051,430 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                source == .nearbyPhone || source == .nearbyWatch {
                 self.stopPhoneVoice(source: source)
             }
-            self.phoneRemoteServer.stop()
-            self.watchBluetoothServer.stop()
+            if self.hasCreatedPhoneRemoteServer {
+                self.phoneRemoteServer.stop()
+            }
+            if self.hasCreatedWatchBluetoothServer {
+                self.watchBluetoothServer.stop()
+            }
         },
         log: { AppLogger.shared.write($0) }
     )
-    private let webRemoteClient = WebRemoteRelayClient()
+    private var hasCreatedWebRemoteClient = false
+    private lazy var webRemoteClient: WebRemoteRelayClient = makeWebRemoteClient()
     private let voiceFunctionMapper = RemoteVoiceFunctionMapper()
     private let remoteNativeKeyMapper = RemoteNativeKeyMapper()
-    private let siriNativeKeyMapper = RemoteNativeKeyMapper(
-        family: "siri_remote", mappings: [], recoveryKey: "sayall.native-key-mapping-recovery.siri.v1",
-        serviceProvider: { RemoteVoiceFunctionMapper.systemServices(vendor: 0x004c, products: SiriRemoteFeatureIntegration.nativeInputProductIDs) }
-    )
-    private let chromecastNativeKeyMapper = RemoteNativeKeyMapper(
-        family: "chromecast", mappings: [], recoveryKey: "sayall.native-key-mapping-recovery.chromecast.v1",
-        serviceProvider: { RemoteVoiceFunctionMapper.systemServices(vendor: 0x18d1, products: ChromecastFeatureIntegration.nativeInputProductIDs) }
-    )
-    private lazy var preferredInputSourceMonitor = PreferredInputSourceMonitor(
-        voiceTool: { [weak self] in
-            self?.settings.onboardingVoiceTool ?? .unselected
-        }
-    )
-    private lazy var voiceInputDestinationCoordinator = VoiceInputDestinationCoordinator(
-        onStateChange: { [weak self] state in
-            self?.handleVoiceInputDestinationState(state)
-        }
-    )
-    /// 遥控器鼠标移动时显示在光标周围的定位圈。
-    private lazy var mouseCursorIndicator = MouseCursorIndicatorController(
-        isEnabled: { [weak self] in self?.settings.mouseCursorIndicatorEnabled ?? false },
-        logger: { AppLogger.shared.write($0) }
-    )
-    /// 所有输入来源共用的鼠标移动引擎：HID、Apple Remote、手机、网页、Chromecast 都从这里开始/结束。
-    private lazy var mousePointerMotion = MousePointerMotionController(
-        engine: MousePointerMotionEngine(dependencies: .init(
-            cursorMoved: { [weak self] in
-                // 引擎在自己的串行队列上回调；定位圈是 AppKit 视图，必须在主线程创建和更新。
-                DispatchQueue.main.async { [weak self] in
-                    self?.mouseCursorIndicator.show()
-                }
+    private var hasCreatedSiriNativeKeyMapper = false
+    private lazy var siriNativeKeyMapper: RemoteNativeKeyMapper = {
+        hasCreatedSiriNativeKeyMapper = true
+        return RemoteNativeKeyMapper(
+            family: "siri_remote", mappings: [], recoveryKey: "sayall.native-key-mapping-recovery.siri.v1",
+            serviceProvider: { RemoteVoiceFunctionMapper.systemServices(vendor: 0x004c, products: SiriRemoteFeatureIntegration.nativeInputProductIDs) }
+        )
+    }()
+    private var hasCreatedChromecastNativeKeyMapper = false
+    private lazy var chromecastNativeKeyMapper: RemoteNativeKeyMapper = {
+        hasCreatedChromecastNativeKeyMapper = true
+        return RemoteNativeKeyMapper(
+            family: "chromecast", mappings: [], recoveryKey: "sayall.native-key-mapping-recovery.chromecast.v1",
+            serviceProvider: { RemoteVoiceFunctionMapper.systemServices(vendor: 0x18d1, products: ChromecastFeatureIntegration.nativeInputProductIDs) }
+        )
+    }()
+    private var hasCreatedPreferredInputSourceMonitor = false
+    private lazy var preferredInputSourceMonitor: PreferredInputSourceMonitor = {
+        hasCreatedPreferredInputSourceMonitor = true
+        return PreferredInputSourceMonitor(
+            voiceTool: { [weak self] in
+                self?.settings.onboardingVoiceTool ?? .unselected
             }
-        ))
-    )
+        )
+    }()
+    private var hasCreatedVoiceInputDestinationCoordinator = false
+    private lazy var voiceInputDestinationCoordinator: VoiceInputDestinationCoordinator = {
+        hasCreatedVoiceInputDestinationCoordinator = true
+        return VoiceInputDestinationCoordinator(
+            onStateChange: { [weak self] state in
+                self?.handleVoiceInputDestinationState(state)
+            }
+        )
+    }()
+    /// 遥控器鼠标移动时显示在光标周围的定位圈。
+    private var hasCreatedMouseCursorIndicator = false
+    private lazy var mouseCursorIndicator: MouseCursorIndicatorController = {
+        hasCreatedMouseCursorIndicator = true
+        return MouseCursorIndicatorController(
+            isEnabled: { [weak self] in self?.settings.mouseCursorIndicatorEnabled ?? false },
+            logger: { AppLogger.shared.write($0) }
+        )
+    }()
+    /// 所有输入来源共用的鼠标移动引擎：HID、Apple Remote、手机、网页、Chromecast 都从这里开始/结束。
+    private var hasCreatedMousePointerMotion = false
+    private lazy var mousePointerMotion: MousePointerMotionController = {
+        hasCreatedMousePointerMotion = true
+        return MousePointerMotionController(
+            engine: MousePointerMotionEngine(dependencies: .init(
+                cursorMoved: { [weak self] in
+                    // 引擎在自己的串行队列上回调；定位圈是 AppKit 视图，必须在主线程创建和更新。
+                    DispatchQueue.main.async { [weak self] in
+                        self?.mouseCursorIndicator.show()
+                    }
+                }
+            ))
+        )
+    }()
     /// 只有成功移动后的短暂窗口内，OK 才改为单击；编辑器打开时不抢占 OK。
     private lazy var mouseClickOnOK = MouseClickOnOKController(
         isEnabled: { [weak self] in
             guard let self else { return false }
             return self.settings.mouseClickOnOKEnabled && !self.macroFeature.isEditorActive
         },
-        lastSuccessfulMoveAt: { [weak self] in self?.mousePointerMotion.lastSuccessfulMoveAt },
+        lastSuccessfulMoveAt: { [weak self] in
+            guard let self, self.hasCreatedMousePointerMotion else { return nil }
+            return self.mousePointerMotion.lastSuccessfulMoveAt
+        },
         postClick: { KeyboardInjector.postLeftClick() },
         logger: { AppLogger.shared.write($0) }
     )
-    private lazy var voiceFnTapSession = VoiceFnTapSessionController(
-        destinationReadiness: { [weak self] completion in
-            self?.voiceInputDestinationCoordinator.waitUntilReady(completion: completion) ?? .immediate
-        },
-        setFunctionKeyPressed: { KeyboardInjector.setFunctionKeyPressed($0) },
-        enqueueAudio: { [weak self] samples in
-            self?.enqueueVoiceFnTapAudio(samples)
-        },
-        drainAudio: { [weak self] operationID, completion in
+    private var hasCreatedVoiceFnTapSession = false
+    private lazy var voiceFnTapSession: VoiceFnTapSessionController = {
+        hasCreatedVoiceFnTapSession = true
+        return VoiceFnTapSessionController(
+            destinationReadiness: { [weak self] completion in
+                self?.voiceInputDestinationCoordinator.waitUntilReady(completion: completion) ?? .immediate
+            },
+            setFunctionKeyPressed: { KeyboardInjector.setFunctionKeyPressed($0) },
+            enqueueAudio: { [weak self] samples in
+                self?.enqueueVoiceFnTapAudio(samples)
+            },
+            drainAudio: { [weak self] operationID, completion in
+                guard let self else {
+                    completion()
+                    return
+                }
+                self.audioOutput.endSessionAfterDraining(
+                    source: "voice_fn_tap",
+                    operationID: operationID,
+                    maximumDelay: nil
+                ) { outcome in
+                    AppLogger.shared.write(
+                        "VOICE FN TAP playback_stop operation_id=\(operationID) " +
+                            "phase=completed result=\(outcome.rawValue)"
+                    )
+                    completion()
+                }
+            },
+            onFailure: { [weak self] failure in
+                self?.handleVoiceFnTapFailure(failure)
+            },
+            logger: { AppLogger.shared.write($0) }
+        )
+    }()
+    private var hasCreatedVoiceTargetActivityMonitor = false
+    private lazy var voiceTargetActivityMonitor: VoiceTargetActivityMonitor = {
+        hasCreatedVoiceTargetActivityMonitor = true
+        return VoiceTargetActivityMonitor(
+            onInterruption: { [weak self] interruption in
+                self?.handleVoiceTargetInterruption(interruption)
+            },
+            log: { AppLogger.shared.write($0) }
+        )
+    }()
+
+    private func makePhoneRemoteServer() -> PhoneRemoteServer {
+        hasCreatedPhoneRemoteServer = true
+        let phoneRemoteServer = PhoneRemoteServer(logger: { message in
+            AppLogger.shared.write(message)
+        })
+        phoneRemoteServer.isIdentityTrusted = { [weak self] fingerprint in
+            guard let self, self.membershipFeature.canStartCompanionConnection else { return false }
+            return self.settings.isPhoneIdentityTrusted(fingerprint)
+        }
+        phoneRemoteServer.onConnectionStateChange = { [weak self] connected in
+            self?.deliverNearbyRemoteEvent { model in
+                if connected && !model.membershipFeature.canStartCompanionConnection {
+                    model.disablePhoneRemoteConnection()
+                    return
+                }
+                model.isPhoneRemoteConnected = connected
+                model.updateNearbyRemoteLifecycle(reason: "phone_connection_changed")
+            }
+        }
+        phoneRemoteServer.onInvitationChange = { [weak self] invitation in
+            self?.deliverNearbyRemoteEvent { model in
+                model.phoneRemoteInvitation = invitation
+            }
+        }
+        phoneRemoteServer.onApprovalCancelled = { [weak self] in
+            self?.deliverNearbyRemoteEvent { model in model.cancelPhoneApproval() }
+        }
+        phoneRemoteServer.onApprovalRequested = { [weak self] deviceName, pairingCode, fingerprint, completion in
             guard let self else {
-                completion()
+                completion(false)
                 return
             }
-            self.audioOutput.endSessionAfterDraining(
-                source: "voice_fn_tap",
-                operationID: operationID,
-                maximumDelay: nil
-            ) { outcome in
-                AppLogger.shared.write(
-                    "VOICE FN TAP playback_stop operation_id=\(operationID) " +
-                        "phase=completed result=\(outcome.rawValue)"
-                )
-                completion()
+            let generation = self.nearbyRemoteLifecycle.generation
+            self.requestPhoneApproval(
+                deviceName: deviceName,
+                pairingCode: pairingCode,
+                identityFingerprint: fingerprint,
+                generation: generation,
+                completion: completion
+            )
+        }
+        phoneRemoteServer.onCommand = { [weak self] button, completion in
+            guard let self else {
+                completion(false)
+                return
             }
-        },
-        onFailure: { [weak self] failure in
-            self?.handleVoiceFnTapFailure(failure)
-        },
-        logger: { AppLogger.shared.write($0) }
-    )
-    private lazy var voiceTargetActivityMonitor = VoiceTargetActivityMonitor(
-        onInterruption: { [weak self] interruption in
-            self?.handleVoiceTargetInterruption(interruption)
-        },
-        log: { AppLogger.shared.write($0) }
-    )
+            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
+                guard let button = Self.appRemoteButton(rawValue: button.rawValue) else {
+                    completion(false)
+                    return
+                }
+                model.observeMobileButton(button, source: .nearbyPhone)
+                completion(model.performPhoneCommand(button, source: .nearbyPhone))
+            }
+        }
+        phoneRemoteServer.onButtonEvent = { [weak self] button, phase, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
+                guard let button = Self.appRemoteButton(rawValue: button.rawValue),
+                      let phase = Self.appRemoteButtonPhase(rawValue: phase.rawValue)
+                else {
+                    completion(false)
+                    return
+                }
+                if phase == .press {
+                    model.observeMobileButton(button, source: .nearbyPhone)
+                }
+                completion(model.handleMobileButtonEvent(
+                    button,
+                    phase: phase,
+                    source: .nearbyPhone
+                ))
+            }
+        }
+        phoneRemoteServer.onButtonEventsReset = { [weak self] in
+            self?.deliverNearbyRemoteEvent { model in
+                model.resetMobileButtonGestures(source: .nearbyPhone)
+            }
+        }
+        phoneRemoteServer.onVoiceStartResult = { [weak self] completion in
+            guard let self else {
+                completion(.unavailable)
+                return
+            }
+            self.deliverNearbyRemoteEvent(onIgnored: { completion(.unavailable) }) { model in
+                model.requestPhoneVoiceStart(
+                    source: .nearbyPhone,
+                    completion: completion
+                )
+            }
+        }
+        phoneRemoteServer.onVoiceStop = { [weak self] in
+            self?.deliverNearbyRemoteEvent { model in
+                model.stopPhoneVoice(source: .nearbyPhone)
+            }
+        }
+        phoneRemoteServer.onAudio = { [weak self] samples in
+            self?.deliverNearbyRemoteEvent { model in
+                model.receivePhoneAudio(samples, source: .nearbyPhone)
+            }
+        }
+        if !remoteButtonTitles.isEmpty {
+            phoneRemoteServer.updateButtonTitles(remoteButtonTitles)
+        }
+        return phoneRemoteServer
+    }
+
+    private func makeWatchBluetoothServer() -> WatchBluetoothRemoteServer {
+        hasCreatedWatchBluetoothServer = true
+        let watchBluetoothServer = WatchBluetoothRemoteServer(logger: { message in
+            AppLogger.shared.write(message)
+        })
+        watchBluetoothServer.isIdentityTrusted = { [weak self] fingerprint in
+            guard let self, self.membershipFeature.canStartCompanionConnection else { return false }
+            return self.settings.isPhoneIdentityTrusted(fingerprint)
+        }
+        watchBluetoothServer.onConnectionStateChange = { [weak self] connected in
+            self?.deliverNearbyRemoteEvent { model in
+                if connected && !model.membershipFeature.canStartCompanionConnection {
+                    model.disablePhoneRemoteConnection()
+                    return
+                }
+                model.isWatchRemoteConnected = connected
+                model.updateNearbyRemoteLifecycle(reason: "watch_connection_changed")
+            }
+        }
+        watchBluetoothServer.onApprovalCancelled = { [weak self] in
+            self?.deliverNearbyRemoteEvent { model in model.cancelPhoneApproval() }
+        }
+        watchBluetoothServer.onApprovalRequested = { [weak self] deviceName, pairingCode, fingerprint, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            let generation = self.nearbyRemoteLifecycle.generation
+            self.requestPhoneApproval(
+                deviceName: deviceName,
+                pairingCode: pairingCode,
+                identityFingerprint: fingerprint,
+                generation: generation,
+                completion: completion
+            )
+        }
+        watchBluetoothServer.onCommand = { [weak self] button, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
+                guard let button = Self.appRemoteButton(rawValue: button.rawValue) else {
+                    completion(false)
+                    return
+                }
+                model.observeMobileButton(button, source: .nearbyPhone)
+                completion(model.performPhoneCommand(button, source: .nearbyPhone, phraseSource: "watch"))
+            }
+        }
+        watchBluetoothServer.onButtonEvent = { [weak self] button, phase, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
+                guard let button = Self.appRemoteButton(rawValue: button.rawValue),
+                      let phase = Self.appRemoteButtonPhase(rawValue: phase.rawValue)
+                else {
+                    completion(false)
+                    return
+                }
+                if phase == .press {
+                    model.observeMobileButton(button, source: .nearbyPhone)
+                }
+                completion(model.handleMobileButtonEvent(
+                    button,
+                    phase: phase,
+                    source: .nearbyPhone,
+                    phraseSource: "watch"
+                ))
+            }
+        }
+        watchBluetoothServer.onButtonEventsReset = { [weak self] in
+            self?.deliverNearbyRemoteEvent { model in
+                model.resetMobileButtonGestures(source: .nearbyPhone, phraseSource: "watch")
+            }
+        }
+        watchBluetoothServer.onVoiceStartResult = { [weak self] completion in
+            guard let self else {
+                completion(.unavailable)
+                return
+            }
+            self.deliverNearbyRemoteEvent(onIgnored: { completion(.unavailable) }) { model in
+                model.requestPhoneVoiceStart(
+                    source: .nearbyWatch,
+                    completion: completion
+                )
+            }
+        }
+        watchBluetoothServer.onVoiceStop = { [weak self] in
+            self?.deliverNearbyRemoteEvent { model in
+                model.stopPhoneVoice(source: .nearbyWatch)
+            }
+        }
+        watchBluetoothServer.onAudio = { [weak self] samples in
+            self?.deliverNearbyRemoteEvent { model in
+                model.receivePhoneAudio(samples, source: .nearbyWatch)
+            }
+        }
+        if !remoteButtonTitles.isEmpty {
+            watchBluetoothServer.updateButtonTitles(remoteButtonTitles)
+        }
+        return watchBluetoothServer
+    }
+
+    private func makeWebRemoteClient() -> WebRemoteRelayClient {
+        hasCreatedWebRemoteClient = true
+        let webRemoteClient = WebRemoteRelayClient()
+        webRemoteClient.onStateChange = { [weak self] state in
+            self?.webRemoteState = state
+        }
+        webRemoteClient.onApprovalCancelled = { [weak self] in
+            self?.cancelWebApproval()
+        }
+        webRemoteClient.onApprovalRequested = { [weak self] deviceName, pairingCode, completion in
+            guard let self else {
+                completion(false)
+                return
+            }
+            requestWebApproval(
+                deviceName: deviceName,
+                pairingCode: pairingCode,
+                completion: completion
+            )
+        }
+        webRemoteClient.onCommand = { [weak self] button, completion in
+            DispatchQueue.main.async {
+                guard let button = Self.appRemoteButton(rawValue: button.rawValue) else {
+                    completion(false)
+                    return
+                }
+                self?.observeMobileButton(button, source: .webRemote)
+                completion(self?.performPhoneCommand(button, source: .webRemote) ?? false)
+            }
+        }
+        webRemoteClient.onButtonEvent = { [weak self] button, phase, completion in
+            DispatchQueue.main.async {
+                guard let button = Self.appRemoteButton(rawValue: button.rawValue),
+                      let phase = Self.appRemoteButtonPhase(rawValue: phase.rawValue)
+                else {
+                    completion(false)
+                    return
+                }
+                if phase == .press {
+                    self?.observeMobileButton(button, source: .webRemote)
+                }
+                completion(self?.handleMobileButtonEvent(
+                    button,
+                    phase: phase,
+                    source: .webRemote
+                ) ?? false)
+            }
+        }
+        webRemoteClient.onButtonEventsReset = { [weak self] in
+            DispatchQueue.main.async {
+                self?.resetMobileButtonGestures(source: .webRemote)
+            }
+        }
+        webRemoteClient.onVoiceStart = { [weak self] completion in
+            DispatchQueue.main.async {
+                guard let self else {
+                    completion(false)
+                    return
+                }
+                self.requestPhoneVoiceStart(source: .web) {
+                    completion($0 == .started)
+                }
+            }
+        }
+        webRemoteClient.onVoiceStop = { [weak self] in
+            DispatchQueue.main.async {
+                self?.stopPhoneVoice(source: .web)
+            }
+        }
+        webRemoteClient.onAudio = { [weak self] samples in
+            DispatchQueue.main.async {
+                self?.receivePhoneAudio(samples, source: .web)
+            }
+        }
+        if !remoteButtonTitles.isEmpty {
+            webRemoteClient.updateButtonTitles(remoteButtonTitles)
+        }
+        return webRemoteClient
+    }
     private var preferredInputSourceSettingCancellable: AnyCancellable?
     private var membershipAccessCancellable: AnyCancellable?
     private var membershipCompanionAccessCancellable: AnyCancellable?
@@ -1243,9 +1584,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         logger: { AppLogger.shared.write($0) }
     )
     @Published private(set) var siriRemoteAudioStatus = "disabled"
-    private let siriRemoteCursorFeedback = SiriRemoteCursorFeedbackController(
-        logger: { AppLogger.shared.write($0) }
-    )
+    private var hasCreatedSiriRemoteCursorFeedback = false
+    private lazy var siriRemoteCursorFeedback: SiriRemoteCursorFeedbackController = {
+        hasCreatedSiriRemoteCursorFeedback = true
+        let controller = SiriRemoteCursorFeedbackController(
+            logger: { AppLogger.shared.write($0) }
+        )
+        controller.setVisualFeedbackEnabled(settings.siriRemoteCursorFeedbackVisible)
+        return controller
+    }()
     private var appleRemoteProfileIDs: [SiriRemoteDeviceIdentity: UUID] = [:]
     private var connectedAppleRemoteProfileIDs = Set<UUID>()
     private var appleRemoteActiveButtons: [SiriRemoteDeviceIdentity: Set<RemoteButton>] = [:]
@@ -1361,9 +1708,17 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var connectedChromecastProfileIDs = Set<UUID>()
     /// 当前按下的 Chromecast 按键（画布控制 ID）。
     private var chromecastPressedControls = Set<String>()
-    private let chromecastAppSwitcher = ChromecastAppSwitcher()
+    private var hasCreatedChromecastAppSwitcher = false
+    private lazy var chromecastAppSwitcher: ChromecastAppSwitcher = {
+        hasCreatedChromecastAppSwitcher = true
+        return ChromecastAppSwitcher()
+    }()
     /// 手机、手表与 Web 遥控共用同一套切换器语义；日志与 Chromecast 分开。
-    private let mobileAppSwitcher = ChromecastAppSwitcher(logScope: "MOBILE REMOTE")
+    private var hasCreatedMobileAppSwitcher = false
+    private lazy var mobileAppSwitcher: ChromecastAppSwitcher = {
+        hasCreatedMobileAppSwitcher = true
+        return ChromecastAppSwitcher(logScope: "MOBILE REMOTE")
+    }()
     private var chromecastButtonGestureRecognizer = RemoteButtonGestureRecognizer()
     private var chromecastDoubleClickTimers: [RemoteButton: DispatchSourceTimer] = [:]
     private var chromecastLongPressTimers: [RemoteButton: DispatchSourceTimer] = [:]
@@ -1462,9 +1817,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 elapsedMilliseconds: elapsed
             )
         }
-        siriRemoteCursorFeedback.setVisualFeedbackEnabled(
-            settings.siriRemoteCursorFeedbackVisible
-        )
         if settings.siriRemoteEnabled, settings.siriRemoteNeedsUserAction {
             siriRemoteAudioStatus = "unavailable:authorization_user_action_required"
         }
@@ -1526,7 +1878,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self.cancelWebRemoteMembershipRetry()
                 self.webRemoteSessionGeneration &+= 1
                 self.webRemoteSessionIdempotencyKey = nil
-                self.webRemoteClient.stop()
+                if self.hasCreatedWebRemoteClient {
+                    self.webRemoteClient.stop()
+                }
                 self.webRemoteState = .disabled
                 AppLogger.shared.write(
                     "WEB REMOTE SESSION phase=cancelled result=cancelled " +
@@ -1551,7 +1905,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
             return true
         }
-        siriRemoteFeature.restoreNativeInput = { [weak self] in self?.siriNativeKeyMapper.restore() }
+        siriRemoteFeature.restoreNativeInput = { [weak self] in
+            guard let self, self.hasCreatedSiriNativeKeyMapper else { return }
+            self.siriNativeKeyMapper.restore()
+        }
         siriRemoteFeature.onConnection = { [weak self] connection in
             self?.handleAppleRemoteConnection(connection)
         }
@@ -1652,7 +2009,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         chromecastFeature.prepareNativeInput = { [weak self] sources in
             self?.chromecastNativeKeyMapper.prepare(additionalSources: sources) == true
         }
-        chromecastFeature.restoreNativeInput = { [weak self] in self?.chromecastNativeKeyMapper.restore() }
+        chromecastFeature.restoreNativeInput = { [weak self] in
+            guard let self, self.hasCreatedChromecastNativeKeyMapper else { return }
+            self.chromecastNativeKeyMapper.restore()
+        }
         chromecastFeature.onControlEvent = { [weak self] event in
             self?.handleChromecastControlEvent(event)
         }
@@ -1667,271 +2027,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             AppLogger.shared.write(message)
         }
 #endif
-        phoneRemoteServer.isIdentityTrusted = { [weak self] fingerprint in
-            guard let self, self.membershipFeature.canStartCompanionConnection else { return false }
-            return self.settings.isPhoneIdentityTrusted(fingerprint)
-        }
-        phoneRemoteServer.onConnectionStateChange = { [weak self] connected in
-            self?.deliverNearbyRemoteEvent { model in
-                if connected && !model.membershipFeature.canStartCompanionConnection {
-                    model.disablePhoneRemoteConnection()
-                    return
-                }
-                model.isPhoneRemoteConnected = connected
-                model.updateNearbyRemoteLifecycle(reason: "phone_connection_changed")
-            }
-        }
-        phoneRemoteServer.onInvitationChange = { [weak self] invitation in
-            self?.deliverNearbyRemoteEvent { model in
-                model.phoneRemoteInvitation = invitation
-            }
-        }
-        phoneRemoteServer.onApprovalCancelled = { [weak self] in
-            self?.deliverNearbyRemoteEvent { model in model.cancelPhoneApproval() }
-        }
-        phoneRemoteServer.onApprovalRequested = { [weak self] deviceName, pairingCode, fingerprint, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            let generation = self.nearbyRemoteLifecycle.generation
-            self.requestPhoneApproval(
-                deviceName: deviceName,
-                pairingCode: pairingCode,
-                identityFingerprint: fingerprint,
-                generation: generation,
-                completion: completion
-            )
-        }
-        phoneRemoteServer.onCommand = { [weak self] button, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
-                guard let button = Self.appRemoteButton(rawValue: button.rawValue) else {
-                    completion(false)
-                    return
-                }
-                model.observeMobileButton(button, source: .nearbyPhone)
-                completion(model.performPhoneCommand(button, source: .nearbyPhone))
-            }
-        }
-        phoneRemoteServer.onButtonEvent = { [weak self] button, phase, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
-                guard let button = Self.appRemoteButton(rawValue: button.rawValue),
-                      let phase = Self.appRemoteButtonPhase(rawValue: phase.rawValue)
-                else {
-                    completion(false)
-                    return
-                }
-                if phase == .press {
-                    model.observeMobileButton(button, source: .nearbyPhone)
-                }
-                completion(model.handleMobileButtonEvent(
-                    button,
-                    phase: phase,
-                    source: .nearbyPhone
-                ))
-            }
-        }
-        phoneRemoteServer.onButtonEventsReset = { [weak self] in
-            self?.deliverNearbyRemoteEvent { model in
-                model.resetMobileButtonGestures(source: .nearbyPhone)
-            }
-        }
-        phoneRemoteServer.onVoiceStartResult = { [weak self] completion in
-            guard let self else {
-                completion(.unavailable)
-                return
-            }
-            self.deliverNearbyRemoteEvent(onIgnored: { completion(.unavailable) }) { model in
-                model.requestPhoneVoiceStart(
-                    source: .nearbyPhone,
-                    completion: completion
-                )
-            }
-        }
-        phoneRemoteServer.onVoiceStop = { [weak self] in
-            self?.deliverNearbyRemoteEvent { model in
-                model.stopPhoneVoice(source: .nearbyPhone)
-            }
-        }
-        phoneRemoteServer.onAudio = { [weak self] samples in
-            self?.deliverNearbyRemoteEvent { model in
-                model.receivePhoneAudio(samples, source: .nearbyPhone)
-            }
-        }
-        watchBluetoothServer.isIdentityTrusted = { [weak self] fingerprint in
-            guard let self, self.membershipFeature.canStartCompanionConnection else { return false }
-            return self.settings.isPhoneIdentityTrusted(fingerprint)
-        }
-        watchBluetoothServer.onConnectionStateChange = { [weak self] connected in
-            self?.deliverNearbyRemoteEvent { model in
-                if connected && !model.membershipFeature.canStartCompanionConnection {
-                    model.disablePhoneRemoteConnection()
-                    return
-                }
-                model.isWatchRemoteConnected = connected
-                model.updateNearbyRemoteLifecycle(reason: "watch_connection_changed")
-            }
-        }
-        watchBluetoothServer.onApprovalCancelled = { [weak self] in
-            self?.deliverNearbyRemoteEvent { model in model.cancelPhoneApproval() }
-        }
-        watchBluetoothServer.onApprovalRequested = { [weak self] deviceName, pairingCode, fingerprint, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            let generation = self.nearbyRemoteLifecycle.generation
-            self.requestPhoneApproval(
-                deviceName: deviceName,
-                pairingCode: pairingCode,
-                identityFingerprint: fingerprint,
-                generation: generation,
-                completion: completion
-            )
-        }
-        watchBluetoothServer.onCommand = { [weak self] button, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
-                guard let button = Self.appRemoteButton(rawValue: button.rawValue) else {
-                    completion(false)
-                    return
-                }
-                model.observeMobileButton(button, source: .nearbyPhone)
-                completion(model.performPhoneCommand(button, source: .nearbyPhone, phraseSource: "watch"))
-            }
-        }
-        watchBluetoothServer.onButtonEvent = { [weak self] button, phase, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            self.deliverNearbyRemoteEvent(onIgnored: { completion(false) }) { model in
-                guard let button = Self.appRemoteButton(rawValue: button.rawValue),
-                      let phase = Self.appRemoteButtonPhase(rawValue: phase.rawValue)
-                else {
-                    completion(false)
-                    return
-                }
-                if phase == .press {
-                    model.observeMobileButton(button, source: .nearbyPhone)
-                }
-                completion(model.handleMobileButtonEvent(
-                    button,
-                    phase: phase,
-                    source: .nearbyPhone,
-                    phraseSource: "watch"
-                ))
-            }
-        }
-        watchBluetoothServer.onButtonEventsReset = { [weak self] in
-            self?.deliverNearbyRemoteEvent { model in
-                model.resetMobileButtonGestures(source: .nearbyPhone, phraseSource: "watch")
-            }
-        }
-        watchBluetoothServer.onVoiceStartResult = { [weak self] completion in
-            guard let self else {
-                completion(.unavailable)
-                return
-            }
-            self.deliverNearbyRemoteEvent(onIgnored: { completion(.unavailable) }) { model in
-                model.requestPhoneVoiceStart(
-                    source: .nearbyWatch,
-                    completion: completion
-                )
-            }
-        }
-        watchBluetoothServer.onVoiceStop = { [weak self] in
-            self?.deliverNearbyRemoteEvent { model in
-                model.stopPhoneVoice(source: .nearbyWatch)
-            }
-        }
-        watchBluetoothServer.onAudio = { [weak self] samples in
-            self?.deliverNearbyRemoteEvent { model in
-                model.receivePhoneAudio(samples, source: .nearbyWatch)
-            }
-        }
-        webRemoteClient.onStateChange = { [weak self] state in
-            self?.webRemoteState = state
-        }
-        webRemoteClient.onApprovalCancelled = { [weak self] in
-            self?.cancelWebApproval()
-        }
-        webRemoteClient.onApprovalRequested = { [weak self] deviceName, pairingCode, completion in
-            guard let self else {
-                completion(false)
-                return
-            }
-            requestWebApproval(
-                deviceName: deviceName,
-                pairingCode: pairingCode,
-                completion: completion
-            )
-        }
-        webRemoteClient.onCommand = { [weak self] button, completion in
-            DispatchQueue.main.async {
-                guard let button = Self.appRemoteButton(rawValue: button.rawValue) else {
-                    completion(false)
-                    return
-                }
-                self?.observeMobileButton(button, source: .webRemote)
-                completion(self?.performPhoneCommand(button, source: .webRemote) ?? false)
-            }
-        }
-        webRemoteClient.onButtonEvent = { [weak self] button, phase, completion in
-            DispatchQueue.main.async {
-                guard let button = Self.appRemoteButton(rawValue: button.rawValue),
-                      let phase = Self.appRemoteButtonPhase(rawValue: phase.rawValue)
-                else {
-                    completion(false)
-                    return
-                }
-                if phase == .press {
-                    self?.observeMobileButton(button, source: .webRemote)
-                }
-                completion(self?.handleMobileButtonEvent(
-                    button,
-                    phase: phase,
-                    source: .webRemote
-                ) ?? false)
-            }
-        }
-        webRemoteClient.onButtonEventsReset = { [weak self] in
-            DispatchQueue.main.async {
-                self?.resetMobileButtonGestures(source: .webRemote)
-            }
-        }
-        webRemoteClient.onVoiceStart = { [weak self] completion in
-            DispatchQueue.main.async {
-                guard let self else {
-                    completion(false)
-                    return
-                }
-                self.requestPhoneVoiceStart(source: .web) {
-                    completion($0 == .started)
-                }
-            }
-        }
-        webRemoteClient.onVoiceStop = { [weak self] in
-            DispatchQueue.main.async {
-                self?.stopPhoneVoice(source: .web)
-            }
-        }
-        webRemoteClient.onAudio = { [weak self] samples in
-            DispatchQueue.main.async {
-                self?.receivePhoneAudio(samples, source: .web)
-            }
-        }
         preferredInputSourceSettingCancellable = Publishers.CombineLatest(
             settings.$onboardingVoiceTool.removeDuplicates(),
             settings.$voiceKeyMode.removeDuplicates()
@@ -1970,7 +2065,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self.cancelConfiguredButtonInteractions(reason: "environment_changed")
                 self.hidMonitors.values.forEach { $0.cancelConfiguredInteractions(reason: "environment_changed") }
                 self.discoveryHIDMonitor?.cancelConfiguredInteractions(reason: "environment_changed")
-                if event.name != NSWorkspace.didActivateApplicationNotification {
+                if event.name != NSWorkspace.didActivateApplicationNotification,
+                   self.hasCreatedChromecastAppSwitcher {
                     self.chromecastAppSwitcher.cancel(reason: "environment_changed")
                 }
             })
@@ -1987,8 +2083,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.mousePointerMotion.stopAll(reason: "display_changed")
-            self?.mouseCursorIndicator.hide(reason: "display_changed")
+            guard let self else { return }
+            if self.hasCreatedMousePointerMotion {
+                self.mousePointerMotion.stopAll(reason: "display_changed")
+            }
+            if self.hasCreatedMouseCursorIndicator {
+                self.mouseCursorIndicator.hide(reason: "display_changed")
+            }
         }
         let version = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
@@ -2004,8 +2105,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         hidMonitorRebuildWorkItem = nil
         hidMonitorRebuildPending = false
         cancelConfiguredButtonInteractions(reason: "app_stop")
-        mousePointerMotion.stopAll(reason: "app_stop")
-        mouseCursorIndicator.stop()
+        if hasCreatedMousePointerMotion {
+            mousePointerMotion.stopAll(reason: "app_stop")
+        }
+        if hasCreatedMouseCursorIndicator {
+            mouseCursorIndicator.stop()
+        }
         // 退出、断连或映射关闭都必须抬起被按住的键，绝不让它在系统里留到下次启动。
         KeyboardHoldExecution.shared.end(reason: "app_stop")
         buttonLifecycleObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
@@ -2014,12 +2119,18 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         macMicrophoneShortcutSubscription = nil
         macMicrophoneHotKey.stop()
         macMicrophoneVoiceKeyMonitor.stop()
-        macMicrophoneSession.shutdown()
+        if hasCreatedMacMicrophoneSession {
+            macMicrophoneSession.shutdown()
+        }
         membershipFeature.closeCommonPhrases(reason: "app_stop")
         privateFeature.stop()
         macroFeature.stop()
-        preferredInputSourceMonitor.stop()
-        voiceTargetActivityMonitor.stop()
+        if hasCreatedPreferredInputSourceMonitor {
+            preferredInputSourceMonitor.stop()
+        }
+        if hasCreatedVoiceTargetActivityMonitor {
+            voiceTargetActivityMonitor.stop()
+        }
         guard started else { return }
         started = false
         onboardingAudioPreparationActive = false
@@ -2052,15 +2163,21 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             logReason: "app_stop"
         )
         stopLongRecording(reason: "app_stop")
-        voiceInputDestinationCoordinator.shutdown()
-        voiceFnTapSession.shutdown()
+        if hasCreatedVoiceInputDestinationCoordinator {
+            voiceInputDestinationCoordinator.shutdown()
+        }
+        if hasCreatedVoiceFnTapSession {
+            voiceFnTapSession.shutdown()
+        }
         bluetoothBridges.values.forEach { $0.stop() }
         discoveryBluetoothBridge?.stop()
 #if SAYALL_SIRI_REMOTE_ENABLED
         appleRemoteVoiceCaptureRetryWorkItem?.cancel()
         appleRemoteVoiceCaptureRetryWorkItem = nil
         siriRemoteFeature.stop()
-        siriRemoteCursorFeedback.stop()
+        if hasCreatedSiriRemoteCursorFeedback {
+            siriRemoteCursorFeedback.stop()
+        }
         resetAllAppleRemoteState(reason: "app_stop")
 #endif
 #if SAYALL_CHROMECAST_ENABLED
@@ -2088,7 +2205,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         activeBluetoothVoiceDiagnostic = nil
         pendingBluetoothVoiceStopReason = nil
         activeBluetoothVoiceDeviceIdentifier = nil
-        webRemoteClient.stop()
+        if hasCreatedWebRemoteClient {
+            webRemoteClient.stop()
+        }
         isPhoneRemoteConnectionEnabled = false
         updateNearbyRemoteLifecycle(reason: "app_stop")
         isPhoneRemoteConnected = false
@@ -2145,8 +2264,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         voiceFunctionMapper.restore()
         remoteNativeKeyMapper.restore()
-        siriNativeKeyMapper.restore()
-        chromecastNativeKeyMapper.restore()
+        if hasCreatedSiriNativeKeyMapper {
+            siriNativeKeyMapper.restore()
+        }
+        if hasCreatedChromecastNativeKeyMapper {
+            chromecastNativeKeyMapper.restore()
+        }
         if let terminationObserver {
             NotificationCenter.default.removeObserver(terminationObserver)
             self.terminationObserver = nil
@@ -2619,7 +2742,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         cancelWebRemoteMembershipRetry()
         webRemoteSessionGeneration &+= 1
         webRemoteSessionIdempotencyKey = nil
-        webRemoteClient.stop()
+        if hasCreatedWebRemoteClient {
+            webRemoteClient.stop()
+        }
         AppLogger.shared.write(
             "WEB REMOTE SESSION phase=cancelled result=cancelled " +
                 "reason=cancelled_by_user"
@@ -2940,9 +3065,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             titles[button.rawValue] = String(fullTitle.prefix(10))
         }
         remoteButtonTitles = titles
-        phoneRemoteServer.updateButtonTitles(titles)
-        watchBluetoothServer.updateButtonTitles(titles)
-        webRemoteClient.updateButtonTitles(titles)
+        if hasCreatedPhoneRemoteServer {
+            phoneRemoteServer.updateButtonTitles(titles)
+        }
+        if hasCreatedWatchBluetoothServer {
+            watchBluetoothServer.updateButtonTitles(titles)
+        }
+        if hasCreatedWebRemoteClient {
+            webRemoteClient.updateButtonTitles(titles)
+        }
     }
 
     func refreshAudioDevices(completion: (([AudioDeviceInfo]) -> Void)? = nil) {
@@ -4211,7 +4342,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             && settings.onboardingVoiceTool.preferredInputSourceID != nil
         if needsMonitor {
             preferredInputSourceMonitor.start()
-        } else {
+        } else if hasCreatedPreferredInputSourceMonitor {
             preferredInputSourceMonitor.stop(
                 preservingExplicitVoiceSession: VoiceKeySessionPreservationPolicy
                     .shouldPreserveInputSourceSession(
@@ -4235,10 +4366,16 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         appliedHIDPermissionSnapshot = permissionSnapshot
         if !settings.customMappingEnabled || !permissionSnapshot.accessibilityGranted ||
             !permissionSnapshot.inputMonitoringGranted {
-            chromecastAppSwitcher.cancel(reason: "mapping_or_permission_unavailable")
+            if hasCreatedChromecastAppSwitcher {
+                chromecastAppSwitcher.cancel(reason: "mapping_or_permission_unavailable")
+            }
             remoteNativeKeyMapper.restore()
-            siriNativeKeyMapper.restore()
-            chromecastNativeKeyMapper.restore()
+            if hasCreatedSiriNativeKeyMapper {
+                siriNativeKeyMapper.restore()
+            }
+            if hasCreatedChromecastNativeKeyMapper {
+                chromecastNativeKeyMapper.restore()
+            }
         }
         if !permissionSnapshot.accessibilityGranted {
             _ = releaseVoiceKeyIfNeeded()
@@ -4257,7 +4394,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if settings.voiceFnTapModeEnabled != requestedFnTapMode {
             settings.voiceFnTapModeEnabled = requestedFnTapMode
         }
-        if !requestedFnTapMode, voiceFnTapSession.requiresCleanupBeforeMapping {
+        if !requestedFnTapMode, hasCreatedVoiceFnTapSession, voiceFnTapSession.requiresCleanupBeforeMapping {
             voiceFnTapSession.setEnabled(false) { [weak self] in
                 self?.applyHIDSettings(
                     allowVoiceKeyModeFallback: allowVoiceKeyModeFallback,
@@ -4276,7 +4413,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         )
         var powerKeySuppressed: Bool
         if !settings.masterControlEnabled {
-            voiceFnTapSession.setEnabled(false)
+            if hasCreatedVoiceFnTapSession {
+                voiceFnTapSession.setEnabled(false)
+            }
             powerKeySuppressed = applyVoiceFunctionMapping(neutralizeVoiceKey: true)
         } else if requestedFnTapMode, accessibilityGranted {
             powerKeySuppressed = applyVoiceFunctionMapping(neutralizeVoiceKey: true)
@@ -4293,7 +4432,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             } else if HIDMappingRecoveryPolicy.shouldPreserveFnTapPreferenceAfterMappingFailure(
                 hasMatchingServices: voiceFunctionMapper.hasMatchingServices
             ) {
-                voiceFnTapSession.setEnabled(false)
+                if hasCreatedVoiceFnTapSession {
+                    voiceFnTapSession.setEnabled(false)
+                }
                 AppLogger.shared.write(
                     "VOICE FN TAP mode_pending_mapping reason=no_matching_service"
                 )
@@ -4302,7 +4443,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 )
             } else {
                 settings.voiceFnTapModeEnabled = false
-                voiceFnTapSession.setEnabled(false)
+                if hasCreatedVoiceFnTapSession {
+                    voiceFnTapSession.setEnabled(false)
+                }
                 powerKeySuppressed = applyVoiceFunctionMapping(neutralizeVoiceKey: false)
             }
         } else if requestedVoiceKeyMode != .function {
@@ -4356,7 +4499,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             if requestedFnTapMode {
                 settings.voiceFnTapModeEnabled = false
             }
-            voiceFnTapSession.setEnabled(false)
+            if hasCreatedVoiceFnTapSession {
+                voiceFnTapSession.setEnabled(false)
+            }
             powerKeySuppressed = applyVoiceFunctionMapping(neutralizeVoiceKey: false)
         }
         startHIDMonitors(powerKeySuppressed: powerKeySuppressed)
@@ -4415,7 +4560,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             prepareSiriRemoteFromUserAction()
         } else {
             siriRemoteFeature.stop()
-            siriRemoteCursorFeedback.stop()
+            if hasCreatedSiriRemoteCursorFeedback {
+                siriRemoteCursorFeedback.stop()
+            }
             resetAllAppleRemoteState(reason: "feature_disabled")
             siriRemoteAudioStatus = "disabled"
         }
@@ -4426,7 +4573,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     /// 只切换遥控器鼠标定位圈的可见性；鼠标移动本身不受影响。
     func setMouseCursorIndicatorEnabled(_ enabled: Bool) {
         settings.mouseCursorIndicatorEnabled = enabled
-        mouseCursorIndicator.setEnabled(enabled)
+        if hasCreatedMouseCursorIndicator {
+            mouseCursorIndicator.setEnabled(enabled)
+        }
         AppLogger.shared.write(
             "MOUSE CURSOR INDICATOR phase=preference result=\(enabled ? "visible" : "hidden")"
         )
@@ -4435,7 +4584,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     /// 只切换触摸反馈的可见性；指针移动、滚动、点击和悬停确认保持原逻辑。
     func setSiriRemoteCursorFeedbackVisible(_ visible: Bool) {
         settings.siriRemoteCursorFeedbackVisible = visible
-        siriRemoteCursorFeedback.setVisualFeedbackEnabled(visible)
+        if hasCreatedSiriRemoteCursorFeedback {
+            siriRemoteCursorFeedback.setVisualFeedbackEnabled(visible)
+        }
         AppLogger.shared.write(
             "APPLE REMOTE TOUCH FEEDBACK phase=preference result=\(visible ? "visible" : "hidden")"
         )
@@ -6445,7 +6596,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         let profileID = appleRemoteProfileIDs[event.device]
         let nativeEdge: RemoteEventEdge = event.phase == .began ? .down : .up
-        let needsEventFilter = !siriNativeKeyMapper.isPrepared
+        let needsEventFilter = !(hasCreatedSiriNativeKeyMapper && siriNativeKeyMapper.isPrepared)
         let ownsMappedInput = profileID != nil && (settings.customMappingEnabled || suppressConfiguredAction)
         if needsEventFilter, ownsMappedInput {
             // The session tap can receive a native media event while the main thread
@@ -6455,6 +6606,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if control == .select, !appleRemoteAppSwitcherSession.isActive {
             if !suppressConfiguredAction,
                event.phase == .began,
+               hasCreatedSiriRemoteCursorFeedback,
                siriRemoteCursorFeedback.activateHoveredElementIfAvailable() {
                 appleRemoteHoverClickDevices.insert(event.device)
                 if needsEventFilter, !ownsMappedInput {
@@ -7348,7 +7500,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         appleRemoteVoiceCaptureRetryWorkItem?.cancel()
         appleRemoteVoiceCaptureRetryWorkItem = nil
         appleRemoteVoiceCaptureRetryAttempt = 0
-        siriRemoteCursorFeedback.cancelInteraction(reason: "voice_started")
+        if hasCreatedSiriRemoteCursorFeedback {
+            siriRemoteCursorFeedback.cancelInteraction(reason: "voice_started")
+        }
         siriRemoteFeature.setVoiceTouchSuppressed(true)
         if appleRemoteVoiceStopping {
             if siriRemoteFeature.resumeCaptureIfStopping() {
@@ -7771,7 +7925,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         appleRemoteActiveButtons.removeValue(forKey: device)
         appleRemoteActiveControlIDs.removeValue(forKey: device)
         appleRemoteHoverClickDevices.remove(device)
-        siriRemoteCursorFeedback.cancelInteraction(reason: "device_reset")
+        if hasCreatedSiriRemoteCursorFeedback {
+            siriRemoteCursorFeedback.cancelInteraction(reason: "device_reset")
+        }
         endAppleRemoteVoice(for: device, reason: reason)
         refreshAppleRemoteActiveButtons()
         refreshAppleRemoteActiveControlIDs()
@@ -9532,7 +9688,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private func resetMobileButtonGestures(source: UsageEventSource, phraseSource: String? = nil) {
         membershipFeature.resetCommonPhrases(source: phraseSource ?? "mobile:\(source.rawValue)")
         cancelConfiguredButtonInteractions(source: "mobile:\(source.rawValue)", reason: "button_events_reset")
-        mobileAppSwitcher.cancel(reason: "button_events_reset")
+        if hasCreatedMobileAppSwitcher {
+            mobileAppSwitcher.cancel(reason: "button_events_reset")
+        }
     }
 
     private func resolvedMobileConfiguredAction(
@@ -10046,12 +10204,18 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         switch source {
         case .macMicrophone: break
         case .web:
-            webRemoteClient.notifyVoiceEnded(detail: detail)
+            if hasCreatedWebRemoteClient {
+                webRemoteClient.notifyVoiceEnded(detail: detail)
+            }
         case .nearbyPhone, .nearbyWatch:
             // Watch can use the BLE server or the nearby TCP server. Notify both
             // remote endpoints. Only the active endpoint has a voice session.
-            phoneRemoteServer.notifyVoiceEnded(detail: detail)
-            watchBluetoothServer.notifyVoiceEnded(detail: detail)
+            if hasCreatedPhoneRemoteServer {
+                phoneRemoteServer.notifyVoiceEnded(detail: detail)
+            }
+            if hasCreatedWatchBluetoothServer {
+                watchBluetoothServer.notifyVoiceEnded(detail: detail)
+            }
         }
         stopPhoneVoice(source: source, reason: "target_\(interruption.rawValue)")
     }
@@ -10062,7 +10226,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
 
     private func cancelPendingCommonPhraseButtonActions() {
         cancelConfiguredButtonInteractions(reason: "common_phrases_opened")
-        mobileAppSwitcher.cancel(reason: "common_phrases_opened")
+        if hasCreatedMobileAppSwitcher {
+            mobileAppSwitcher.cancel(reason: "common_phrases_opened")
+        }
         hidMonitors.values.forEach { $0.cancelPendingButtonActions() }
         discoveryHIDMonitor?.cancelPendingButtonActions()
         appleRemoteDoubleClickTimers.values.forEach { $0.cancel() }
@@ -10077,7 +10243,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         chromecastLongPressTimers.values.forEach { $0.cancel() }
         chromecastLongPressTimers.removeAll()
         chromecastButtonGestureRecognizer.reset()
-        chromecastAppSwitcher.cancel(reason: "common_phrases_opened")
+        if hasCreatedChromecastAppSwitcher {
+            chromecastAppSwitcher.cancel(reason: "common_phrases_opened")
+        }
         if appleRemoteAppSwitcherSession.isActive {
             finishAppleRemoteAppSwitcher(reason: "common_phrases_opened", confirmed: false)
         }
@@ -12294,7 +12462,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     }
 
     private func resetChromecastButtonState(reason: String) {
-        chromecastAppSwitcher.cancel(reason: reason)
+        if hasCreatedChromecastAppSwitcher {
+            chromecastAppSwitcher.cancel(reason: reason)
+        }
         if chromecastProfileID == buttonGestureLearningProfileID {
             cancelButtonGestureLearning(reason: "chromecast_input_reset")
         }

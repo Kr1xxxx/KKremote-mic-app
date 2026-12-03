@@ -17,12 +17,6 @@ struct RemoteHardwareDeviceIdentity: Codable, Equatable, Hashable {
     let instanceID: String
 }
 
-struct RemoteHardwareDescriptor: Codable, Equatable {
-    let adapterID: String
-    let modelID: String
-    let capabilities: Set<RemoteHardwareCapability>
-}
-
 enum RemoteHardwareControlPhase: String, Codable, Equatable {
     case began
     case ended
@@ -78,14 +72,6 @@ struct RemoteHardwareTouchContact: Codable, Equatable {
     let normalizedX: Double
     let normalizedY: Double
     let contactSize: Double?
-}
-
-struct RemoteHardwareTouchEvent: Equatable {
-    let device: RemoteHardwareDeviceIdentity
-    let phase: RemoteHardwareTouchPhase
-    let contacts: [RemoteHardwareTouchContact]
-    let timestampUptime: TimeInterval
-    let sequence: UInt64
 }
 
 /// Transport-independent tuning values. Device-specific values are explicitly named as

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// A drop on the settings window accepts the same file families as the import panel.
 /// Content routing decides whether the file belongs to settings or button profiles.
 enum ConfigurationFileDropPolicy {
-    static let acceptedExtensions: Set<String> = ["sayall", "json"]
+    static let acceptedExtensions: Set<String> = ["sayall", "misay", "json"]
 
     static func accepts(_ url: URL) -> Bool {
         url.isFileURL && acceptedExtensions.contains(url.pathExtension.lowercased())

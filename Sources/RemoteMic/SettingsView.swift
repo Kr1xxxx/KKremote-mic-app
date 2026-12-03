@@ -1,5 +1,4 @@
 import AppKit
-import Charts
 import Combine
 import CoreBluetooth
 import CoreText
@@ -99,7 +98,7 @@ struct SettingsDiagnosticSnapshot: Equatable {
 
     var summary: String {
         [
-            "SayAll settings diagnostics",
+            "\(AppBrandIdentity.current.displayName) settings diagnostics",
             "app_version=\(appVersion)",
             "permission_bluetooth=\(bluetoothGranted)",
             "permission_input_monitoring=\(inputMonitoringGranted)",
@@ -6096,12 +6095,6 @@ struct SettingsView: View {
         }
     }
 
-    // Legacy entry point retained for callers that still ask for the old route.
-    // The visible navigation now renders permissions and diagnostics inline in Settings.
-    private var permissionsPage: some View {
-        aboutPage
-    }
-
     private var statisticsPage: some View {
         settingsPage {
             PageHeader(title: localization.text("statistics.page.title"))
@@ -6423,15 +6416,19 @@ struct SettingsView: View {
                     Text("diagnostics.logs.last_entry")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                    Text(model.diagnosticUploadStatus.text(using: localization))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                    if !AppBrandIdentity.current.isMIsay {
+                        Text(model.diagnosticUploadStatus.text(using: localization))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 8) {
-                    Button("diagnostics.logs.send") { model.sendDiagnosticLogs() }
-                        .compatibilityButtonStyle(.prominent)
-                        .disabled(model.isSendingDiagnosticLogs)
+                    if !AppBrandIdentity.current.isMIsay {
+                        Button("diagnostics.logs.send") { model.sendDiagnosticLogs() }
+                            .compatibilityButtonStyle(.prominent)
+                            .disabled(model.isSendingDiagnosticLogs)
+                    }
                     Button("diagnostics.logs.show_in_finder") { model.openLogFolder() }
                         .compatibilityButtonStyle(.standard)
                     Button("diagnostics.logs.copy_summary") { copySettingsDiagnosticSummary() }
@@ -6569,12 +6566,14 @@ struct SettingsView: View {
 
                                     Spacer(minLength: 12)
 
-                                    Toggle(
-                                        "about.version.check_prerelease",
-                                        isOn: $settings.checksForPreReleaseUpdates
-                                    )
-                                    .toggleStyle(.switch)
-                                    .font(.system(size: 12))
+                                    if !brand.isMIsay {
+                                        Toggle(
+                                            "about.version.check_prerelease",
+                                            isOn: $settings.checksForPreReleaseUpdates
+                                        )
+                                        .toggleStyle(.switch)
+                                        .font(.system(size: 12))
+                                    }
                                 }
 
                                 Divider()
@@ -6652,9 +6651,11 @@ struct SettingsView: View {
                                 .padding(.vertical, 8)
                             }
 
-                            Divider()
+                            if appIconCatalog.options.count > 1 {
+                                Divider()
 
-                            appIconPreferenceRow
+                                appIconPreferenceRow
+                            }
 
                             Divider()
 
@@ -6912,7 +6913,7 @@ struct SettingsView: View {
         .onAppear {
             guard !SettingsVisualRenderingPolicy.isScreenshotHarness else { return }
             guard UpdateCheckPolicy(
-                checksForPreReleaseUpdates: settings.checksForPreReleaseUpdates
+                checksForPreReleaseUpdates: brand.isMIsay ? false : settings.checksForPreReleaseUpdates
             ).refreshesAboutInformationOnAppear else { return }
             refreshUpdateInformation()
         }
@@ -7097,10 +7098,6 @@ struct SettingsView: View {
         language == .system ? localization.text("language.system") : language.nativeDisplayName
     }
 
-    private func buttonPressCountText(for period: UsageStatisticsPeriod) -> String {
-        localizedNumber(settings.usageStatistics(for: period).buttonPressCount)
-    }
-
     private func voiceDurationText(for period: UsageStatisticsPeriod) -> String {
         let statistics = settings.usageStatistics(for: period)
         let totalSeconds = max(
@@ -7131,80 +7128,6 @@ struct SettingsView: View {
             locale: localization.locale,
             arguments: [localizedNumber(UInt64(seconds))]
         )
-    }
-
-    private var dailyUsageChartPoints: [UsageChartPoint] {
-        usageChartPoints(
-            from: settings.dailyUsageStatistics(days: 7),
-            dateFormatTemplate: "EEE"
-        )
-    }
-
-    private var weeklyUsageChartPoints: [UsageChartPoint] {
-        let series = settings.weeklyUsageStatisticsSeries(recentWeeks: 7)
-        let hasEarlierStatistics = series.earlierStatistics.buttonPressCount > 0 ||
-            series.earlierStatistics.voiceDuration > 0
-        let statistics = (hasEarlierStatistics ? [series.earlierStatistics] : []) +
-            series.weeklyBuckets.map(\.statistics)
-        let visibleVoiceDuration = statistics.reduce(0) { result, statistics in
-            result + max(0, statistics.voiceDuration)
-        }
-        let displayedVoiceSeconds = UsageStatisticsPresentation.apportionedWholeSeconds(
-            statistics.map(\.voiceDuration),
-            totalDuration: visibleVoiceDuration
-        )
-        let formatter = DateFormatter()
-        formatter.locale = localization.locale
-        formatter.setLocalizedDateFormatFromTemplate("Md")
-        let dates = (hasEarlierStatistics ? [Date.distantPast] : []) +
-            series.weeklyBuckets.map(\.startDate)
-        let labels = (hasEarlierStatistics
-            ? [localization.text("statistics.chart.earlier")]
-            : []) + series.weeklyBuckets.map { formatter.string(from: $0.startDate) }
-        return statistics.indices.map { index in
-            usageChartPoint(
-                date: dates[index],
-                label: labels[index],
-                statistics: statistics[index],
-                displayedVoiceSeconds: displayedVoiceSeconds[index]
-            )
-        }
-    }
-
-    private func usageChartPoint(
-        date: Date,
-        label: String,
-        statistics: UsageStatistics,
-        displayedVoiceSeconds: Int? = nil
-    ) -> UsageChartPoint {
-        UsageChartPoint(
-            date: date,
-            label: label,
-            buttonPressCount: Double(statistics.buttonPressCount),
-            buttonPressCountLabel: localizedNumber(statistics.buttonPressCount),
-            voiceDuration: max(0, statistics.voiceDuration),
-            voiceDurationLabel: chartDurationText(
-                seconds: displayedVoiceSeconds ?? UsageStatisticsPresentation.wholeSeconds(
-                    statistics.voiceDuration
-                )
-            )
-        )
-    }
-
-    private func usageChartPoints(
-        from buckets: [UsageStatisticsBucket],
-        dateFormatTemplate: String
-    ) -> [UsageChartPoint] {
-        let formatter = DateFormatter()
-        formatter.locale = localization.locale
-        formatter.setLocalizedDateFormatFromTemplate(dateFormatTemplate)
-        return buckets.map { bucket in
-            usageChartPoint(
-                date: bucket.startDate,
-                label: formatter.string(from: bucket.startDate),
-                statistics: bucket.statistics
-            )
-        }
     }
 
     private func chartDurationText(seconds totalSeconds: Int) -> String {
@@ -7271,14 +7194,6 @@ struct SettingsView: View {
         return StatisticsCalendarDay.recentDays(
             settings: settings, endingAt: date, calendar: calendar
         )
-    }
-
-    private func usagePeriodLocalizationKey(_ period: UsageStatisticsPeriod) -> String {
-        switch period {
-        case .today: return "statistics.period.today"
-        case .thisWeek: return "statistics.period.this_week"
-        case .total: return "statistics.period.total"
-        }
     }
 
     private func localizedNumber(_ value: UInt64) -> String {
@@ -7604,10 +7519,6 @@ struct SettingsView: View {
         )
     }
 
-    private var connectionBadge: String {
-        localization.text(model.isConnected ? "common.status.connected" : "common.status.connecting")
-    }
-
     private var webRemoteStatusText: String {
         switch model.webRemoteState {
         case .disabled:
@@ -7673,10 +7584,6 @@ struct SettingsView: View {
 
     private var connectionTint: Color {
         model.isConnected ? .green : .orange
-    }
-
-    private var voiceTriggerBadge: String {
-        localization.text(model.isVoiceTriggerEnabled ? "common.status.enabled" : "common.status.preparing")
     }
 
     private var bluetoothPermissionState: PermissionVisualState {
@@ -8248,12 +8155,27 @@ private struct StatisticsHeatmap: View {
 
     private let cellSpacing = StatisticsHeatmapMetrics.spacing
     private let weekdayLabelWidth = StatisticsHeatmapMetrics.weekdayLabelWidth
+    private let calendar: Calendar
+    private let summaryDateFormatter: DateFormatter
 
-    private var calendar: Calendar {
+    init(
+        days: [StatisticsCalendarDay],
+        selectedDate: Binding<Date?>,
+        localization: LocalizationStore
+    ) {
+        self.days = days
+        self._selectedDate = selectedDate
+        self.localization = localization
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         calendar.locale = localization.locale
-        return calendar
+        self.calendar = calendar
+        let formatter = DateFormatter()
+        formatter.locale = localization.locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateStyle = .medium
+        self.summaryDateFormatter = formatter
     }
 
     private var monthMarkers: [(column: Int, label: String)] {
@@ -8384,12 +8306,7 @@ private struct StatisticsHeatmap: View {
     }
 
     private func dateText(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = localization.locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateStyle = .medium
-        return formatter.string(from: date)
+        summaryDateFormatter.string(from: date)
     }
 }
 
@@ -8428,101 +8345,23 @@ private struct UsageStatisticCard: View {
     }
 }
 
-private struct UsageChartPoint: Identifiable {
-    let date: Date
-    let label: String
-    let buttonPressCount: Double
-    let buttonPressCountLabel: String
-    let voiceDuration: Double
-    let voiceDurationLabel: String
-
-    var id: Date { date }
-}
-
-private enum UsageChartMetric {
-    case buttonPressCount
-    case voiceDuration
-
-    func value(for point: UsageChartPoint) -> Double {
-        switch self {
-        case .buttonPressCount: return point.buttonPressCount
-        case .voiceDuration: return point.voiceDuration
-        }
-    }
-
-    func label(for point: UsageChartPoint) -> String {
-        switch self {
-        case .buttonPressCount: return point.buttonPressCountLabel
-        case .voiceDuration: return point.voiceDurationLabel
-        }
-    }
-}
-
-private struct UsageBarChart: View {
-    let title: String
-    let subtitle: String
-    let systemImage: String
-    let points: [UsageChartPoint]
-    let metric: UsageChartMetric
-    let tint: Color
-
-    private var maximumValue: Double {
-        max(1, points.map { metric.value(for: $0) }.max() ?? 0) * 1.25
-    }
-
-    var body: some View {
-        GlassPanel {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 10) {
-                    Image(systemName: systemImage)
-                        .font(.headline)
-                        .foregroundStyle(tint)
-                        .frame(width: 32, height: 32)
-                        .compatibilityTintedGlass(tint: tint.opacity(0.14), in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title)
-                            .font(.headline)
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Chart(points) { point in
-                    BarMark(
-                        x: .value(subtitle, point.label),
-                        y: .value(title, metric.value(for: point))
-                    )
-                    .foregroundStyle(tint.gradient)
-                    .cornerRadius(5)
-                    .annotation(position: .top, spacing: 4) {
-                        Text(metric.label(for: point))
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .chartYScale(domain: 0...maximumValue)
-                .chartYAxis(.hidden)
-                .frame(height: 250)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .top)
-    }
-}
-
 @MainActor
 private enum ConfigurationFilePanel {
     static func exportURL(title: String, prompt: String, includesPortableConfiguration: Bool) -> URL? {
         let panel = NSSavePanel()
         panel.title = title
         panel.prompt = prompt
+        let isMIsay = AppBrandIdentity.current.isMIsay
         if includesPortableConfiguration {
-            panel.allowedFileTypes = ["sayall"]
-            panel.nameFieldStringValue = "sayall-configurations.sayall"
+            panel.allowedFileTypes = isMIsay ? ["misay"] : ["sayall"]
+            panel.nameFieldStringValue = isMIsay
+                ? "misay-configurations.misay"
+                : "sayall-configurations.sayall"
         } else {
             panel.allowedContentTypes = [.json]
-            panel.nameFieldStringValue = "Remote-Mic-Settings.json"
+            panel.nameFieldStringValue = isMIsay
+                ? "MIsay-Settings.json"
+                : "Remote-Mic-Settings.json"
         }
         panel.canCreateDirectories = true
         return panel.runModal() == .OK ? panel.url : nil
@@ -8532,7 +8371,7 @@ private enum ConfigurationFilePanel {
         let panel = NSOpenPanel()
         panel.title = title
         panel.prompt = prompt
-        panel.allowedFileTypes = ["sayall", "json"]
+        panel.allowedFileTypes = ["sayall", "misay", "json"]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -8559,36 +8398,6 @@ private struct StatusPill: View {
                 Capsule()
                     .strokeBorder(tint.opacity(colorScheme == .dark ? 0.42 : 0.30), lineWidth: 1)
             )
-    }
-}
-
-private struct DeviceStatusStep: View {
-    let symbol: String
-    let title: String
-    let detail: String
-    let badge: String
-    let tint: Color
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 28, height: 28)
-                .compatibilityTintedGlass(tint: tint.opacity(0.14), in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                    Spacer(minLength: 4)
-                    StatusPill(text: badge, tint: tint)
-                }
-                Text(detail)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 }
 

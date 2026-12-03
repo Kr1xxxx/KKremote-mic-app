@@ -497,10 +497,18 @@ final class RecordingLimitHUDController {
     }
 
     private func dismissPanelIfVisible(reason: String) {
-        panel?.ignoresMouseEvents = true
-        panel?.isMovable = false
-        panel?.isMovableByWindowBackground = false
-        panel?.orderOut(nil)
+        if let panel {
+            panel.ignoresMouseEvents = true
+            panel.isMovable = false
+            panel.isMovableByWindowBackground = false
+            panel.orderOut(nil)
+            panel.delegate = nil
+            panel.contentView = nil
+        }
+        panel = nil
+        hostingView?.rootView = AnyView(EmptyView())
+        hostingView = nil
+        panelWindowDelegate = nil
         if displayMode != .hidden {
             displayMode = .hidden
             logger("RECORDING LIMIT HUD phase=hidden reason=\(AppLogger.stableToken(reason))")

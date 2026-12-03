@@ -313,4 +313,44 @@ struct MIsayBrandIsolationTests {
         let restored = AppSettings(defaults: defaults)
         #expect(restored.totalButtonPressCount == 2)
     }
+
+    @Test func debouncedUsagePersistenceFlushesVoiceDurationAndRanking() {
+        let suiteName = "MIsayDebouncedVoiceUsage.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults, usagePersistenceDebounce: 10.0)
+        settings.recordVoiceDuration(12.5)
+        // Not written synchronously while debounce window is open.
+        #expect(defaults.object(forKey: "usage.totalVoiceDuration") == nil)
+        #expect(defaults.object(forKey: "usage.voiceSessionRanking") == nil)
+
+        settings.flushPendingUsagePersistence()
+        #expect(defaults.object(forKey: "usage.totalVoiceDuration") != nil)
+        #expect(defaults.object(forKey: "usage.voiceSessionRanking") != nil)
+        let restored = AppSettings(defaults: defaults)
+        #expect(restored.totalVoiceDuration == 12.5)
+        #expect(restored.voiceSessionRanking.count == 1)
+    }
+
+    @Test func configurationFileDropAcceptsMIsayExtensionCaseInsensitively() {
+        for name in ["backup.misay", "backup.MISAY", "MIsay-Settings.json"] {
+            #expect(
+                ConfigurationFileDropPolicy.accepts(URL(fileURLWithPath: "/Users/test/\(name)")),
+                "\(name) must be accepted"
+            )
+        }
+    }
+
+    @Test func settingsViewDoesNotImportChartsFramework() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let settingsSource = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/SettingsView.swift"),
+            encoding: .utf8
+        )
+        #expect(!settingsSource.contains("import Charts"))
+    }
 }

@@ -98,9 +98,14 @@ final class ActionFeedbackWindowCoordinator {
         copiedID: UUID?
     ) {
         guard let presentation else {
-            panel?.ignoresMouseEvents = true
-            panel?.orderOut(nil)
+            if let panel {
+                panel.ignoresMouseEvents = true
+                panel.orderOut(nil)
+                panel.contentView = nil
+            }
+            panel = nil
             hostingView?.rootView = AnyView(EmptyView())
+            hostingView = nil
             if loggedPresentationID != nil {
                 loggedPresentationID = nil
                 AppLogger.shared.write("ACTION FEEDBACK panel phase=hidden")

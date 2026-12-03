@@ -348,15 +348,23 @@ struct VoiceKeyModeTests {
             contentsOf: root.appendingPathComponent("Sources/RemoteMic/BridgeAppModel.swift"),
             encoding: .utf8
         )
-        let applyStart = try #require(source.range(of: "private func syncPreferredInputSourceMonitor("))
+        let syncStart = try #require(source.range(of: "private func syncPreferredInputSourceMonitor("))
+        let applyStart = try #require(source.range(
+            of: "func applyHIDSettings(",
+            range: syncStart.upperBound..<source.endIndex
+        ))
         let applyEnd = try #require(source.range(
             of: "private func startHIDMonitors",
             range: applyStart.upperBound..<source.endIndex
         ))
+        let syncSource = source[syncStart.lowerBound..<applyStart.lowerBound]
         let applySource = source[applyStart.lowerBound..<applyEnd.lowerBound]
 
-        #expect(applySource.contains("preservingExplicitVoiceSession:"))
         #expect(applySource.contains(
+            "syncPreferredInputSourceMonitor(inputMonitoringGranted: permissionSnapshot.inputMonitoringGranted)"
+        ))
+        #expect(syncSource.contains("preservingExplicitVoiceSession:"))
+        #expect(syncSource.contains(
             "VoiceKeySessionPreservationPolicy"
         ))
     }
