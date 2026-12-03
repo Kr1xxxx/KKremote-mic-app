@@ -493,7 +493,7 @@ struct KeyboardShortcutPicker: View {
 
     private func modifierButton(_ modifier: KeyboardShortcutModifier) -> some View {
         let selected = selectedModifierFlags.contains(modifier.eventFlag)
-        let palette = PopoverPalette(colorScheme: colorScheme)
+        let palette = ShortcutKeycapPalette(colorScheme: colorScheme)
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return Button {
             var updated = selectedModifierFlags
@@ -550,7 +550,7 @@ struct KeyboardShortcutPicker: View {
     }
 
     private func standardKeyButton(_ key: StandardKeyboardKey) -> some View {
-        let palette = PopoverPalette(colorScheme: colorScheme)
+        let palette = ShortcutKeycapPalette(colorScheme: colorScheme)
         let candidate = key.shortcut(modifierFlags: selectedModifierFlags)
         let selected = shortcutMatches(candidate)
         let keycapShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -627,7 +627,7 @@ struct KeyboardShortcutPicker: View {
         action: @escaping () -> Void,
         detail: (() -> String)? = nil
     ) -> some View {
-        let palette = PopoverPalette(colorScheme: colorScheme)
+        let palette = ShortcutKeycapPalette(colorScheme: colorScheme)
         let cardShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return Button(action: action) {
             HStack(spacing: 8) {
@@ -680,5 +680,51 @@ struct KeyboardShortcutPicker: View {
             return
         }
         selectedModifierFlagsRawValue = shortcut.modifierFlags.rawValue
+    }
+}
+
+private struct ShortcutKeycapPalette {
+    let cardBackground: Color
+    let cardBorder: Color
+    let cardShadow: Color
+    let pillActiveBackground: Color
+    let pillActiveBorder: Color
+    let pillActiveText: Color
+    let textPrimary: Color
+    let textSecondary: Color
+    let iconSecondary: Color
+
+    init(colorScheme: ColorScheme) {
+        if colorScheme == .dark {
+            cardBackground = Self.srgb(0x25282D)
+            cardBorder = Self.srgb(0x303339)
+            cardShadow = Color.black.opacity(0.24)
+            pillActiveBackground = Self.srgb(0x6A96FF, opacity: 0.20)
+            pillActiveBorder = Self.srgb(0x6A96FF, opacity: 0.55)
+            pillActiveText = Self.srgb(0x8DB1FF)
+            textPrimary = Self.srgb(0xF1F2F4)
+            textSecondary = Self.srgb(0x9296A2)
+            iconSecondary = Self.srgb(0x8E929B)
+        } else {
+            cardBackground = Self.srgb(0xFFFFFF)
+            cardBorder = Self.srgb(0xE6E6E3)
+            cardShadow = Color.black.opacity(0.045)
+            pillActiveBackground = Self.srgb(0x4C82FB, opacity: 0.14)
+            pillActiveBorder = Self.srgb(0x4C82FB, opacity: 0.45)
+            pillActiveText = Self.srgb(0x2457D6)
+            textPrimary = Self.srgb(0x1F2227)
+            textSecondary = Self.srgb(0x6F7278)
+            iconSecondary = Self.srgb(0x6F7278)
+        }
+    }
+
+    private static func srgb(_ hex: UInt32, opacity: Double = 1.0) -> Color {
+        Color(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255.0,
+            green: Double((hex >> 8) & 0xFF) / 255.0,
+            blue: Double(hex & 0xFF) / 255.0,
+            opacity: opacity
+        )
     }
 }
