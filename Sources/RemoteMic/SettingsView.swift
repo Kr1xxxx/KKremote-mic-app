@@ -8559,12 +8559,16 @@ struct SettingsView: View {
         importConfiguration(from: url, source: "settings_panel")
     }
 
-    private func importConfiguration(from url: URL, source: String) {
+    private func importConfiguration(
+        from url: URL,
+        preloadedData: Data? = nil,
+        source: String
+    ) {
         configurationImportSequence += 1
         let operationID = configurationImportSequence
         AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=requested source=\(source)")
         do {
-            let data = try MacConfigurationBackup.read(url)
+            let data = try preloadedData ?? MacConfigurationBackup.read(url)
             let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if object?["format"] as? String == MacConfigurationBackup.format {
                 let backup = try MacConfigurationBackup.decode(data, version: currentVersion)
@@ -8636,13 +8640,14 @@ struct SettingsView: View {
     private func routePendingButtonProfileImportIfNeeded() {
         guard let request = buttonProfileImportRequests.pendingRequest else { return }
         do {
-            let destination = try ConfigurationImportDestination.detect(MacConfigurationBackup.read(request.url))
+            let data = try MacConfigurationBackup.read(request.url)
+            let destination = try ConfigurationImportDestination.detect(data)
             let section: SettingsSection = destination == .buttonProfiles && macroFeature.isButtonProfilesVisible
                 ? .buttonProfiles : .about
             let alreadyMounted = selectedSection == section
             selectedSection = section
             if alreadyMounted || !macroFeature.isFeatureVisible {
-                consumePendingButtonProfileImportIfNeeded()
+                consumePendingButtonProfileImportIfNeeded(preloadedData: data)
             }
         } catch {
             selectedSection = .about
@@ -8656,13 +8661,14 @@ struct SettingsView: View {
         }
     }
 
-    private func consumePendingButtonProfileImportIfNeeded() {
+    private func consumePendingButtonProfileImportIfNeeded(preloadedData: Data? = nil) {
         guard let request = buttonProfileImportRequests.pendingRequest else { return }
         do {
-            let destination = try ConfigurationImportDestination.detect(MacConfigurationBackup.read(request.url))
+            let data = try preloadedData ?? MacConfigurationBackup.read(request.url)
+            let destination = try ConfigurationImportDestination.detect(data)
             buttonProfileImportRequests.clear()
             if destination == .settings {
-                importConfiguration(from: request.url, source: request.source)
+                importConfiguration(from: request.url, preloadedData: data, source: request.source)
             } else if macroFeature.requestButtonProfileImport(from: request.url) {
                 AppLogger.shared.write(
                     "BUTTON_PROFILE_IMPORT phase=started result=accepted " +

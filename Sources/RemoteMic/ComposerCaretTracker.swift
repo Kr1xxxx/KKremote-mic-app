@@ -69,7 +69,7 @@ final class ComposerCaretObserver: @unchecked Sendable {
               let value, CFGetTypeID(value) == AXValueGetTypeID()
         else { return }
         var range = CFRange()
-        AXValueGetValue(value as! AXValue, .cfRange, &range)
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return }
         lock.lock()
         let currentKey = key
         lock.unlock()

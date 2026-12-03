@@ -147,7 +147,7 @@ struct MCPClientIntegrationService: @unchecked Sendable {
         case .codex:
             let existing = try readTextIfPresent(codexConfigurationURL) ?? ""
             guard managedCodexRange(in: existing) == nil,
-                  !existing.contains("[mcp_servers.sayall_history]")
+                  !hasCodexSayAllEntry(in: existing)
             else {
                 throw MCPClientIntegrationError.configurationConflict
             }
@@ -220,7 +220,7 @@ struct MCPClientIntegrationService: @unchecked Sendable {
         if let managedRange = managedCodexRange(in: existing) {
             updated = existing.replacingCharacters(in: managedRange, with: block)
         } else {
-            guard !existing.contains("[mcp_servers.sayall_history]") else {
+            guard !hasCodexSayAllEntry(in: existing) else {
                 throw MCPClientIntegrationError.configurationConflict
             }
             let separator = existing.isEmpty || existing.hasSuffix("\n") ? "" : "\n"
@@ -241,15 +241,54 @@ struct MCPClientIntegrationService: @unchecked Sendable {
         try writePrivate(Data(updated.utf8), to: file)
     }
 
-    private func managedCodexRange(in text: String) -> Range<String.Index>? {
-        guard let start = text.range(of: codexBeginMarker),
-              let end = text.range(of: codexEndMarker, range: start.upperBound..<text.endIndex)
-        else { return nil }
-        var upperBound = end.upperBound
-        if upperBound < text.endIndex, text[upperBound] == "\n" {
-            upperBound = text.index(after: upperBound)
+    private func hasCodexSayAllEntry(in text: String) -> Bool {
+        let tablePattern = #"^\s*\[\s*mcp_servers\s*\.\s*(?:"sayall_history"|'sayall_history'|sayall_history)(?:\s*\.\s*[^\]]+)?\s*\]\s*(?:#.*)?$"#
+        let inlinePattern = #"^\s*(?:"sayall_history"|'sayall_history'|sayall_history)\s*="#
+        var insideMCPServersTable = false
+        for rawLine in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            if line.range(of: tablePattern, options: .regularExpression) != nil {
+                return true
+            }
+            if trimmed.hasPrefix("[") {
+                insideMCPServersTable = line.range(
+                    of: #"^\s*\[\s*mcp_servers\s*\]\s*(?:#.*)?$"#,
+                    options: .regularExpression
+                ) != nil
+                continue
+            }
+            if insideMCPServersTable, line.range(of: inlinePattern, options: .regularExpression) != nil {
+                return true
+            }
         }
-        return start.lowerBound..<upperBound
+        return false
+    }
+
+    private func managedCodexRange(in text: String) -> Range<String.Index>? {
+        var beginStart: String.Index?
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            let lineEnd = text[cursor...].firstIndex(of: "\n") ?? text.endIndex
+            let contentEnd: String.Index
+            if lineEnd > cursor, text[text.index(before: lineEnd)] == "\r" {
+                contentEnd = text.index(before: lineEnd)
+            } else {
+                contentEnd = lineEnd
+            }
+            let line = text[cursor..<contentEnd]
+            let nextCursor = lineEnd < text.endIndex ? text.index(after: lineEnd) : text.endIndex
+            if beginStart == nil {
+                if line == codexBeginMarker {
+                    beginStart = cursor
+                }
+            } else if line == codexEndMarker {
+                return beginStart!..<nextCursor
+            }
+            cursor = nextCursor
+        }
+        return nil
     }
 
     private func installClaudeCode(_ configuration: SayAllMCPIntegrationConfig) throws {

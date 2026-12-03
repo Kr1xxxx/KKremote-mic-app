@@ -1506,6 +1506,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 guard let self, !allowed else { return }
                 self.disablePhoneRemoteConnection()
                 self.disableWebRemoteConnection()
+                self.cancelWebApproval()
             }
         membershipAccountCancellable = membershipFeature.$accountDisplayName
             .removeDuplicates()
@@ -9247,6 +9248,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         completion: @escaping (Bool) -> Void
     ) {
         DispatchQueue.main.async {
+            guard self.membershipFeature.canStartCompanionConnection else {
+                self.disableWebRemoteConnection()
+                completion(false)
+                return
+            }
             NSApp.activate(ignoringOtherApps: true)
             let localization = LocalizationStore(settings: self.settings)
             let alert = NSAlert()
@@ -9305,8 +9311,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         source: UsageEventSource,
         phraseSource: String? = nil
     ) -> Bool {
-        guard source != .nearbyPhone || membershipFeature.canStartCompanionConnection else {
+        if source == .nearbyPhone, !membershipFeature.canStartCompanionConnection {
             disablePhoneRemoteConnection()
+            return false
+        }
+        if source == .webRemote, !membershipFeature.canStartCompanionConnection {
+            disableWebRemoteConnection()
             return false
         }
         if OnboardingControlValidationPolicy.suppressConfiguredActions(
