@@ -196,8 +196,20 @@ public final class AppleRemotePacketLoggerClient: @unchecked Sendable {
 
         authorizationQueue.async { [weak self] in
             let result = Self.performAuthorizationRequest()
-            self?.stateQueue.async { [weak self] in
-                self?.handleAuthorizationResult(result, generation: requestGeneration)
+            guard let self else {
+                if case .granted(let grant) = result {
+                    Self.cleanupAuthorizationGrant(grant)
+                }
+                return
+            }
+            self.stateQueue.async { [weak self] in
+                guard let self else {
+                    if case .granted(let grant) = result {
+                        Self.cleanupAuthorizationGrant(grant)
+                    }
+                    return
+                }
+                self.handleAuthorizationResult(result, generation: requestGeneration)
             }
         }
 
@@ -210,7 +222,7 @@ public final class AppleRemotePacketLoggerClient: @unchecked Sendable {
     private func handleAuthorizationResult(_ result: AuthorizationResult, generation resultGeneration: UInt64) {
         guard generation == resultGeneration, state == .authorizing else {
             if case .granted(let grant) = result {
-                AuthorizationFree(grant.reference, [.destroyRights])
+                Self.cleanupAuthorizationGrant(grant)
             }
             return
         }
@@ -383,7 +395,12 @@ public final class AppleRemotePacketLoggerClient: @unchecked Sendable {
         state = .stopped
         didEmitAuthorized = false
         invalidateConnection()
+        releaseAuthorization()
         emit(.failed(failure))
+    }
+
+    public func stopSynchronously() {
+        stopSynchronously(emitEvent: false)
     }
 
     private func stopOnQueue(emitEvent: Bool) {
@@ -423,6 +440,15 @@ public final class AppleRemotePacketLoggerClient: @unchecked Sendable {
         AuthorizationFree(authorization, [.destroyRights])
         self.authorization = nil
         createdAuthorizationRule = false
+    }
+
+    private static func cleanupAuthorizationGrant(_ grant: AuthorizationGrant) {
+        if grant.createdRule {
+            authorizationRight.withCString { rightName in
+                _ = AuthorizationRightRemove(grant.reference, rightName)
+            }
+        }
+        AuthorizationFree(grant.reference, [.destroyRights])
     }
 
     private func emit(_ event: Event) {
