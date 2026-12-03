@@ -319,7 +319,8 @@ final class MacMicrophoneCapture {
             AppLogger.shared.write(
                 "MAC MICROPHONE CAPTURE operation_id=\(self.operationID) phase=failed reason=no_audio"
             )
-            DispatchQueue.main.async { self.fail?(.noAudio) }
+            let fail = self.fail
+            DispatchQueue.main.async { fail?(.noAudio) }
         }
         firstPCMWatchdog = watchdog
         queue.asyncAfter(deadline: .now() + 2, execute: watchdog)
@@ -327,32 +328,29 @@ final class MacMicrophoneCapture {
 
     private func acceptPCM(_ samples: [Int16]) {
         guard !samples.isEmpty else { return }
-        ingressLock.lock()
-        let accepting = acceptingBuffers
-        ingressLock.unlock()
-        guard accepting else { return }
-        queue.async { [self] in
-            guard captureSession != nil || engine != nil else { return }
-            if receivedSamples == 0 {
-                firstPCMWatchdog?.cancel()
-                firstPCMWatchdog = nil
-                let elapsed = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
-                AppLogger.shared.write(
-                    "MAC MICROPHONE CAPTURE operation_id=\(operationID) " +
-                        "phase=first_pcm elapsed_ms=\(elapsed) samples=\(samples.count)"
-                )
-            }
-            receivedSamples += samples.count
-            let deliver = self.deliver
-            DispatchQueue.main.async { deliver?(samples) }
+        // AVCaptureAudioDataOutput delivers callbacks directly on `queue`, ordered
+        // ahead of `stop()`'s teardown block so normal release never drops queued tail PCM.
+        guard captureSession != nil || engine != nil else { return }
+        if receivedSamples == 0 {
+            firstPCMWatchdog?.cancel()
+            firstPCMWatchdog = nil
+            let elapsed = Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1_000)
+            AppLogger.shared.write(
+                "MAC MICROPHONE CAPTURE operation_id=\(operationID) " +
+                    "phase=first_pcm elapsed_ms=\(elapsed) samples=\(samples.count)"
+            )
         }
+        receivedSamples += samples.count
+        let deliver = self.deliver
+        DispatchQueue.main.async { deliver?(samples) }
     }
 
     private func reportAVCaptureFailure() {
         AppLogger.shared.write(
             "MAC MICROPHONE CAPTURE operation_id=\(operationID) phase=failed reason=sample_format"
         )
-        DispatchQueue.main.async { self.fail?(.capture) }
+        let fail = self.fail
+        DispatchQueue.main.async { fail?(.capture) }
     }
 
     static func int16Samples(from sampleBuffer: CMSampleBuffer) -> [Int16]? {
