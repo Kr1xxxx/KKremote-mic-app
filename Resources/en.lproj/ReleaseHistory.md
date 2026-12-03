@@ -4,7 +4,8 @@
 
 - Hardens Apple Remote audio service authentication, local transport isolation, and authorization cleanup so interrupted sessions do not leave temporary system configuration behind.
 - Fixes memory and concurrency safety issues in the Apple Remote touch bridge, Mac microphone voice key monitor, and recording storage for better long-running stability.
-- Fixes occasional clipped tail audio when releasing the voice key with Bluetooth microphones.
+- Fixes tail audio clipping and drain stalls on normal voice key release and Fn tap mode, and prevents unrelated audio device changes or background recovery from interrupting active speech.
+- Improves remote wake recovery, stale Bluetooth cache fallback, and handshake timeout recovery to reduce frequent disconnections and reconnect stalls.
 - Hardens external configuration imports, recording storage path checks, MCP history service limits, and update/announcement network validation.
 - Hardens installer and uninstaller permission boundaries and component verification, and tightens runtime log privacy redaction.
 
