@@ -2,7 +2,7 @@ import Foundation
 
 /// One synchronous commit and its disk recovery. A failed receipt is not a failed commit.
 enum ButtonMappingWriteRecovery {
-    enum Outcome: Equatable {
+    enum Outcome: String, Equatable {
         case saved
         case failed
         case unknown

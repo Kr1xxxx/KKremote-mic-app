@@ -48,16 +48,89 @@ private final class SayAllMCPStdioServer {
         self.service = service
     }
 
+    private static let maximumLineBytes = 1_048_576
+
+    private enum LineReadResult {
+        case line(Data)
+        case oversized
+        case eof
+    }
+
+    private final class BoundedStdinReader {
+        private var buffer = Data()
+        private var reachedEOF = false
+        private let maxBytes: Int
+
+        init(maxBytes: Int) {
+            self.maxBytes = maxBytes
+        }
+
+        func nextLine() -> LineReadResult {
+            var skippingOversized = false
+            while true {
+                if let newlineIndex = buffer.firstIndex(of: 0x0A) {
+                    let count = buffer.distance(from: buffer.startIndex, to: newlineIndex)
+                    let lineData = Data(buffer.prefix(count))
+                    buffer.removeFirst(count + 1)
+                    if skippingOversized || lineData.count > maxBytes {
+                        return .oversized
+                    }
+                    if lineData.last == 0x0D {
+                        return .line(Data(lineData.dropLast()))
+                    }
+                    return .line(lineData)
+                }
+                if buffer.count > maxBytes {
+                    skippingOversized = true
+                    buffer.removeAll(keepingCapacity: true)
+                }
+                if reachedEOF {
+                    if skippingOversized { return .oversized }
+                    guard !buffer.isEmpty else { return .eof }
+                    let tail = buffer
+                    buffer.removeAll(keepingCapacity: false)
+                    return tail.count > maxBytes ? .oversized : .line(tail)
+                }
+                let chunk = FileHandle.standardInput.availableData
+                if chunk.isEmpty {
+                    reachedEOF = true
+                } else {
+                    buffer.append(chunk)
+                }
+            }
+        }
+    }
+
     func run() throws {
         writeError("无线麦SayAll.app history MCP server is running on stdio.\n")
-        while let line = readLine(strippingNewline: true) {
-            guard !line.isEmpty else { continue }
+        let reader = BoundedStdinReader(maxBytes: Self.maximumLineBytes)
+        while true {
+            let lineData: Data
+            switch reader.nextLine() {
+            case .eof:
+                return
+            case .oversized:
+                writeResponse([
+                    "jsonrpc": "2.0",
+                    "id": NSNull(),
+                    "error": ["code": -32600, "message": "Invalid Request"],
+                ])
+                continue
+            case .line(let data):
+                lineData = data
+            }
+            guard !lineData.isEmpty else { continue }
             do {
-                let data = Data(line.utf8)
-                guard let request = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                guard let request = try JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
                     throw SayAllMCPProtocolError.invalidRequest
                 }
                 try handle(request)
+            } catch SayAllMCPProtocolError.invalidRequest {
+                writeResponse([
+                    "jsonrpc": "2.0",
+                    "id": NSNull(),
+                    "error": ["code": -32600, "message": "Invalid Request"],
+                ])
             } catch {
                 writeResponse([
                     "jsonrpc": "2.0",
@@ -116,6 +189,7 @@ private final class SayAllMCPStdioServer {
         do {
             switch name {
             case "list_transcript_apps":
+                guard arguments.isEmpty else { throw SayAllMCPProtocolError.invalidArguments }
                 let result = try service.listApplications()
                 return try toolSuccess(result)
             case "query_transcripts":

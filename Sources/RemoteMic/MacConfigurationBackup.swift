@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A complete Mac backup is deliberately not a marketplace sharing package.
@@ -40,18 +41,50 @@ struct MacConfigurationBackup {
               version.compare("2.0.0", options: .numeric) != .orderedAscending,
               let host = object["configuration"] as? [String: Any]
         else { throw AppConfigurationError.unsupportedVersion }
-        return try .init(host: JSONSerialization.data(withJSONObject: host, options: [.sortedKeys]),
-            components: object["components"].map {
-                try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys])
-            })
+        let componentsData: Data?
+        if let rawComponents = object["components"] {
+            guard JSONSerialization.isValidJSONObject(rawComponents) else {
+                throw AppConfigurationError.invalidValues
+            }
+            componentsData = try JSONSerialization.data(withJSONObject: rawComponents, options: [.sortedKeys])
+        } else {
+            componentsData = nil
+        }
+        return try .init(
+            host: JSONSerialization.data(withJSONObject: host, options: [.sortedKeys]),
+            components: componentsData
+        )
     }
 
     static func read(_ url: URL) throws -> Data {
-        guard url.isFileURL,
-              let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size <= maximumBytes else { throw AppConfigurationError.invalidValues }
-        let data = try Data(contentsOf: url)
-        guard data.count <= maximumBytes else { throw AppConfigurationError.invalidValues }
+        guard url.isFileURL else { throw AppConfigurationError.invalidValues }
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw AppConfigurationError.invalidValues }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0,
+              st.st_size <= off_t(maximumBytes) else {
+            throw AppConfigurationError.invalidValues
+        }
+        var data = Data(capacity: Int(st.st_size))
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count > 0 {
+                if data.count + count > maximumBytes {
+                    throw AppConfigurationError.invalidValues
+                }
+                data.append(contentsOf: buffer[0..<count])
+            } else if count == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                throw AppConfigurationError.invalidValues
+            }
+        }
         return data
     }
 }

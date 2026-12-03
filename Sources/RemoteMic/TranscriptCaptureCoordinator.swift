@@ -507,7 +507,7 @@ final class TranscriptCaptureCoordinator {
         clearState()
         log(
             "TRANSCRIPT CAPTURE saved reason=\(reason) " +
-                "bundle=\(session.target.bundleIdentifier) characters=\(change.newText.count)"
+                "bundle_present=\(!session.target.bundleIdentifier.isEmpty) characters=\(change.newText.count)"
         )
         onCapture(captured)
     }

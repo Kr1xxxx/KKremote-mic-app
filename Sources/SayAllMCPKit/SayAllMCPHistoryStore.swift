@@ -340,7 +340,7 @@ public final class SayAllMCPHistoryStore: @unchecked Sendable {
 
     private static func parseOptionalDate(_ value: String?, field: String) throws -> Date? {
         guard let value else { return nil }
-        guard let date = isoFormatterWithFractions.date(from: value) ?? isoFormatter.date(from: value) else {
+        guard let date = SayAllMCPISO8601.date(from: value) else {
             throw SayAllMCPHistoryError.invalidDate(field)
         }
         return date
@@ -406,20 +406,8 @@ public final class SayAllMCPHistoryStore: @unchecked Sendable {
     }
 
     private static func isoString(_ date: Date) -> String {
-        isoFormatterWithFractions.string(from: date)
+        SayAllMCPISO8601.string(from: date)
     }
-
-    private static let isoFormatterWithFractions: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
 }
 
 private struct StoredTranscriptDayFile: Decodable {

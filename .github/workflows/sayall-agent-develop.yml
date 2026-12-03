@@ -53,7 +53,7 @@ jobs:
           body="$(jq -cn --arg phase "develop" --argjson workflowRunId "$GITHUB_RUN_ID" '{phase:$phase,workflowRunId:$workflowRunId}')"
           timestamp="$(date +%s)"
           event_id="evt_${RUN_ID}_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}_develop"
-          signature="v1=$(printf '%s.%s' "$timestamp" "$body" | openssl dgst -sha256 -hmac "$CALLBACK_SECRET" -hex | awk '{print $2}')"
+          signature="v1=$(printf '%s.%s' "$timestamp" "$body" | python3 -c 'import hashlib, hmac, os, sys; print(hmac.new(os.environ["CALLBACK_SECRET"].encode(), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())')"
           response_file="$RUNNER_TEMP/sayall-agent-context.json"
           curl --silent --show-error --fail-with-body \
             --request POST \
@@ -147,12 +147,13 @@ jobs:
             echo "has_patch=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git add -N -- .
-          git diff --binary --no-ext-diff HEAD -- . ':(exclude).sayall-input/**' > "$patch_file"
+          git_safe=(-c core.fsmonitor=false -c diff.external= -c core.hooksPath=/dev/null -c core.quotePath=false)
+          git "${git_safe[@]}" add -N -- .
+          git "${git_safe[@]}" diff --binary --no-ext-diff HEAD -- . ':(exclude).sayall-input/**' > "$patch_file"
           changed_paths=()
-          while IFS= read -r path; do
+          while IFS= read -r -d '' path; do
             changed_paths+=("$path")
-          done < <(git diff --name-only HEAD -- . ':(exclude).sayall-input/**')
+          done < <(git "${git_safe[@]}" diff --name-only -z HEAD -- . ':(exclude).sayall-input/**')
           if (( ${#changed_paths[@]} == 0 )); then
             echo "outcome=no_changes" >> "$GITHUB_OUTPUT"
             echo "has_patch=false" >> "$GITHUB_OUTPUT"
@@ -164,8 +165,9 @@ jobs:
             exit 0
           fi
           for path in "${changed_paths[@]}"; do
-            case "$path" in
-              .github/*|.sayall/*|packaging/*|scripts/*|Package.swift|Package.resolved|Resources/Info.plist|*.entitlements|*.p12|*.p8|*.pem|*.key|*.mobileprovision|../*|*"\""*)
+            lower_path="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
+            case "$lower_path" in
+              .github/*|.sayall/*|config/*|packaging/*|script/*|scripts/*|package.swift|package.resolved|updates.json|resources/info.plist|*.entitlements|*.p12|*.p8|*.pem|*.key|*.mobileprovision|../*|*/../*|*"\""*)
                 echo "Denied Agent path: $path" >&2
                 echo "outcome=failed" >> "$GITHUB_OUTPUT"
                 echo "has_patch=false" >> "$GITHUB_OUTPUT"
@@ -173,12 +175,12 @@ jobs:
                 ;;
             esac
           done
-          if git diff --summary HEAD -- . ':(exclude).sayall-input/**' | grep -Eq 'delete mode|create mode 120000|Submodule'; then
+          if git "${git_safe[@]}" diff --summary HEAD -- . ':(exclude).sayall-input/**' | grep -Eq 'delete mode|create mode 120000|Submodule'; then
             echo "outcome=failed" >> "$GITHUB_OUTPUT"
             echo "has_patch=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --numstat HEAD -- . ':(exclude).sayall-input/**' | awk '$1 == "-" || $2 == "-" { found=1 } END { exit found ? 0 : 1 }'; then
+          if git "${git_safe[@]}" diff --numstat HEAD -- . ':(exclude).sayall-input/**' | awk '$1 == "-" || $2 == "-" { found=1 } END { exit found ? 0 : 1 }'; then
             echo "outcome=failed" >> "$GITHUB_OUTPUT"
             echo "has_patch=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -235,7 +237,7 @@ jobs:
           else
             payload="$(jq -cn --arg run "$RUN_ID" --argjson workflowRunId "$GITHUB_RUN_ID" '{runId:$run,eventType:"failed",workflowRunId:$workflowRunId,occurredAt:(now|todateiso8601),error:"Codex 修改或 Patch 策略校验失败。"}')"
           fi
-          signature="v1=$(printf '%s.%s' "$timestamp" "$payload" | openssl dgst -sha256 -hmac "$CALLBACK_SECRET" -hex | awk '{print $2}')"
+          signature="v1=$(printf '%s.%s' "$timestamp" "$payload" | python3 -c 'import hashlib, hmac, os, sys; print(hmac.new(os.environ["CALLBACK_SECRET"].encode(), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())')"
           printf '%s' "$payload" > "$RUNNER_TEMP/sayall-agent-callback.json"
           curl --silent --show-error --fail-with-body \
             --request POST \
@@ -278,13 +280,38 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$BASE_SHA"
           test -s "$RUNNER_TEMP/sayall-agent-patch/sayall-agent.patch"
+          if (( $(wc -c < "$RUNNER_TEMP/sayall-agent-patch/sayall-agent.patch") > 262144 )); then
+            echo "Patch exceeds maximum allowed size" >&2
+            exit 1
+          fi
           expected_hash="$(awk '{print $1}' "$RUNNER_TEMP/sayall-agent-patch/sayall-agent-manifest.sha256")"
           actual_hash="$(sha256sum "$RUNNER_TEMP/sayall-agent-patch/sayall-agent.patch" | awk '{print $1}')"
           test "$expected_hash" = "$actual_hash"
           git apply --check "$RUNNER_TEMP/sayall-agent-patch/sayall-agent.patch"
           git apply --index "$RUNNER_TEMP/sayall-agent-patch/sayall-agent.patch"
+          changed_paths=()
+          while IFS= read -r -d '' path; do
+            changed_paths+=("$path")
+          done < <(git -c core.quotePath=false diff --cached --name-only -z)
+          if (( ${#changed_paths[@]} == 0 || ${#changed_paths[@]} > 30 )); then
+            echo "Patch changed path count out of bounds: ${#changed_paths[@]}" >&2
+            exit 1
+          fi
+          for path in "${changed_paths[@]}"; do
+            lower_path="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
+            case "$lower_path" in
+              .github/*|.sayall/*|config/*|packaging/*|script/*|scripts/*|package.swift|package.resolved|updates.json|resources/info.plist|*.entitlements|*.p12|*.p8|*.pem|*.key|*.mobileprovision|../*|*/../*|*"\""*)
+                echo "Denied Agent path in publish verification: $path" >&2
+                exit 1
+                ;;
+            esac
+          done
           if git diff --cached --summary | grep -Eq 'delete mode|create mode 120000|Submodule'; then
             echo "Patch contains a denied file operation" >&2
+            exit 1
+          fi
+          if git diff --cached --numstat | awk '$1 == "-" || $2 == "-" { found=1 } END { exit found ? 0 : 1 }'; then
+            echo "Patch contains binary diff" >&2
             exit 1
           fi
 
@@ -371,7 +398,7 @@ jobs:
           else
             payload="$(jq -cn --arg run "$RUN_ID" --argjson workflowRunId "$GITHUB_RUN_ID" '{runId:$run,eventType:"failed",workflowRunId:$workflowRunId,occurredAt:(now|todateiso8601),error:"Agent Bot 发布分支或 Draft PR 失败。"}')"
           fi
-          signature="v1=$(printf '%s.%s' "$timestamp" "$payload" | openssl dgst -sha256 -hmac "$CALLBACK_SECRET" -hex | awk '{print $2}')"
+          signature="v1=$(printf '%s.%s' "$timestamp" "$payload" | python3 -c 'import hashlib, hmac, os, sys; print(hmac.new(os.environ["CALLBACK_SECRET"].encode(), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())')"
           printf '%s' "$payload" > "$RUNNER_TEMP/sayall-agent-callback.json"
           curl --silent --show-error --fail-with-body \
             --request POST \
@@ -403,7 +430,7 @@ jobs:
           timestamp="$(date +%s)"
           event_id="evt_${RUN_ID}_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}_preflight_failure"
           payload="$(jq -cn --arg run "$RUN_ID" --argjson workflowRunId "$GITHUB_RUN_ID" '{runId:$run,eventType:"failed",workflowRunId:$workflowRunId,occurredAt:(now|todateiso8601),error:"Agent 开发 Preflight 未通过。"}')"
-          signature="v1=$(printf '%s.%s' "$timestamp" "$payload" | openssl dgst -sha256 -hmac "$CALLBACK_SECRET" -hex | awk '{print $2}')"
+          signature="v1=$(printf '%s.%s' "$timestamp" "$payload" | python3 -c 'import hashlib, hmac, os, sys; print(hmac.new(os.environ["CALLBACK_SECRET"].encode(), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())')"
           printf '%s' "$payload" > "$RUNNER_TEMP/sayall-agent-callback.json"
           curl --silent --show-error --fail-with-body \
             --request POST \

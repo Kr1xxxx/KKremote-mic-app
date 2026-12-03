@@ -22,10 +22,9 @@ installer_message() {
 }
 
 hci_service_is_owned() {
-  [[ -x "$HCI_SERVICE_DESTINATION" ]] &&
-    /usr/bin/codesign --verify --strict "$HCI_SERVICE_DESTINATION" >/dev/null 2>&1 &&
-    [[ "$(/usr/bin/codesign -dvv "$HCI_SERVICE_DESTINATION" 2>&1 | \
-      /usr/bin/sed -n 's/^Identifier=//p')" == "$HCI_SERVICE_LABEL" ]]
+  local requirement="identifier \"$HCI_SERVICE_LABEL\" and anchor apple generic and certificate leaf[subject.OU] = \"L3QHLDRPAY\""
+  [[ ! -L "$HCI_SERVICE_DESTINATION" && -f "$HCI_SERVICE_DESTINATION" && -x "$HCI_SERVICE_DESTINATION" ]] &&
+    /usr/bin/codesign --verify --strict -R "=$requirement" "$HCI_SERVICE_DESTINATION" >/dev/null 2>&1
 }
 
 hci_service_plist_is_owned() {

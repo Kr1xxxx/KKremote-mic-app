@@ -37,12 +37,14 @@ CURRENT_SYSTEM_MAJOR="$(/usr/bin/sw_vers -productVersion | /usr/bin/cut -d. -f1)
 [[ "$CURRENT_ARCHITECTURE" == "$EXPECTED_ARCHITECTURE" ]]
 [[ "$CURRENT_SYSTEM_MAJOR" -ge "$MINIMUM_SYSTEM_MAJOR" ]]
 
+test ! -L "$HCI_SERVICE_DESTINATION"
+test -f "$HCI_SERVICE_DESTINATION"
 test -x "$HCI_SERVICE_DESTINATION"
+test ! -L "$HCI_SERVICE_PLIST"
 test -f "$HCI_SERVICE_PLIST"
-/usr/bin/codesign --verify --strict "$HCI_SERVICE_DESTINATION"
+HCI_SERVICE_REQUIREMENT="identifier \"$HCI_SERVICE_LABEL\" and anchor apple generic and certificate leaf[subject.OU] = \"L3QHLDRPAY\""
+/usr/bin/codesign --verify --strict -R "=$HCI_SERVICE_REQUIREMENT" "$HCI_SERVICE_DESTINATION"
 /usr/bin/plutil -lint "$HCI_SERVICE_PLIST"
-test "$(/usr/bin/codesign -dvv "$HCI_SERVICE_DESTINATION" 2>&1 | \
-  /usr/bin/sed -n 's/^Identifier=//p')" = "$HCI_SERVICE_LABEL"
 test "$(/usr/bin/plutil -extract Label raw -o - "$HCI_SERVICE_PLIST")" = "$HCI_SERVICE_LABEL"
 test "$(/usr/libexec/PlistBuddy -c "Print :MachServices:$HCI_SERVICE_LABEL" \
   "$HCI_SERVICE_PLIST")" = "true"

@@ -53,7 +53,8 @@ jobs:
       - name: Require feed synchronization readiness before public mutation
         env:
           GH_TOKEN: ${{ secrets.SAYALL_FEED_SYNC_TOKEN }}
-        run: node scripts/sync-update-feeds.mjs --preflight "${{ inputs.tag }}"
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node scripts/sync-update-feeds.mjs --preflight "$RELEASE_TAG"
 
       - name: Promote and verify the selected Preview
         env:
@@ -61,9 +62,11 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           REPOSITORY_ROOT: ${{ github.workspace }}
           GH_BIN: gh
-        run: ./scripts/promote-preview-release.sh "${{ inputs.tag }}"
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: ./scripts/promote-preview-release.sh "$RELEASE_TAG"
 
       - name: Synchronize and verify all original update feed URLs
         env:
           GH_TOKEN: ${{ secrets.SAYALL_FEED_SYNC_TOKEN }}
-        run: node scripts/sync-update-feeds.mjs "${{ inputs.tag }}"
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node scripts/sync-update-feeds.mjs "$RELEASE_TAG"

@@ -37,19 +37,21 @@ latest_tag() {
   local agent_pid
   eval "$(ssh-agent -s)" >/dev/null
   agent_pid="$SSH_AGENT_PID"
-  trap 'kill "$agent_pid" >/dev/null 2>&1 || true; unset SSH_AUTH_SOCK SSH_AGENT_PID' RETURN
-  printf '%s\n' "$key" | ssh-add - >/dev/null
-  GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' \
-    git ls-remote --tags "git@github.com:$repository.git" 'refs/tags/[0-9]*' |
-    awk -F/ '/refs\/tags\/[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
-      tag=$NF
-      sub(/\^\{\}$/, "", tag)
-      print tag
-    }' |
-    sort -V |
-    tail -n 1
-  kill "$agent_pid" >/dev/null 2>&1 || true
-  trap - RETURN
+  {
+    printf '%s\n' "$key" | ssh-add - >/dev/null
+    GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new' \
+      git ls-remote --tags "git@github.com:$repository.git" 'refs/tags/[0-9]*' |
+      awk -F/ '/refs\/tags\/[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ {
+        tag=$NF
+        sub(/\^\{\}$/, "", tag)
+        print tag
+      }' |
+      sort -V |
+      tail -n 1
+  } always {
+    kill "$agent_pid" >/dev/null 2>&1 || true
+    unset SSH_AUTH_SOCK SSH_AGENT_PID
+  }
 }
 
 current_ai="$(jq -r '.dependencies.sayAllAI.version' "$MANIFEST")"

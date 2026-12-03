@@ -52,6 +52,7 @@ jobs:
           TRIGGER_REF_TYPE: ${{ github.ref_type }}
           TRIGGER_REPOSITORY: ${{ github.repository }}
           RELEASE_MODE: ${{ inputs.mode }}
+          INCLUDE_AI_INPUT: ${{ inputs.include_ai }}
         run: |
           case "$RELEASE_MODE" in
             preview|smoke) ;;
@@ -61,7 +62,7 @@ jobs:
           test "$TRIGGER_REF_TYPE" = branch
           test "$TRIGGER_REF_NAME" = main
           test "$TRIGGER_REPOSITORY" = HD838A/remote-mic-app
-          test "${{ inputs.include_ai }}" = false || { echo "AI distribution requires a published binary artifact contract" >&2; exit 1; }
+          test "$INCLUDE_AI_INPUT" = false || { echo "AI distribution requires a published binary artifact contract" >&2; exit 1; }
           [[ "$SOURCE_BRANCH" == main || "$SOURCE_BRANCH" =~ ^hotfix/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           remote_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
           test "$TRIGGER_COMMIT" = "$remote_main"
@@ -96,7 +97,9 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           REPOSITORY_ROOT: ${{ github.workspace }}/release-source
           RELEASE_SOURCE_CHECKOUT_MODE: detached
-        run: ./scripts/verify-public-release-source.sh "${{ inputs.source_branch }}" "${{ inputs.expected_commit }}"
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: ./scripts/verify-public-release-source.sh "$SOURCE_BRANCH" "$EXPECTED_COMMIT"
 
       - name: Verify deployed public asset contract before credentials
         run: |
@@ -111,7 +114,9 @@ jobs:
           REPOSITORY_ROOT: ${{ github.workspace }}/release-source
           RELEASE_CONTROL_PLANE_DIFF_BIN: ${{ github.workspace }}/scripts/verify-release-control-plane-diff.sh
           GH_BIN: gh
-        run: ./scripts/verify-release-ready-main-ci.sh "${{ inputs.expected_commit }}" "${{ inputs.source_branch }}"
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: ./scripts/verify-release-ready-main-ci.sh "$EXPECTED_COMMIT" "$SOURCE_BRANCH"
 
       - name: Verify release dependency pins
         env:
@@ -163,6 +168,7 @@ jobs:
           TRIGGER_REF_TYPE: ${{ github.ref_type }}
           TRIGGER_REPOSITORY: ${{ github.repository }}
           RELEASE_MODE_INPUT: ${{ inputs.mode }}
+          INCLUDE_AI_INPUT: ${{ inputs.include_ai }}
         run: |
           case "$RELEASE_MODE_INPUT" in
             preview|smoke) ;;
@@ -172,7 +178,7 @@ jobs:
           test "$TRIGGER_REF_TYPE" = branch
           test "$TRIGGER_REF_NAME" = main
           test "$TRIGGER_REPOSITORY" = HD838A/remote-mic-app
-          test "${{ inputs.include_ai }}" = false || { echo "AI distribution requires a published binary artifact contract" >&2; exit 1; }
+          test "$INCLUDE_AI_INPUT" = false || { echo "AI distribution requires a published binary artifact contract" >&2; exit 1; }
           [[ "$SOURCE_BRANCH" == main || "$SOURCE_BRANCH" =~ ^hotfix/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           remote_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
           test "$TRIGGER_COMMIT" = "$remote_main"
@@ -201,9 +207,11 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           REPOSITORY_ROOT: ${{ github.workspace }}
           RELEASE_SOURCE_CHECKOUT_MODE: detached
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
         run: |
           "$RUNNER_TEMP/verify-public-release-source.sh" \
-            "${{ inputs.source_branch }}" "${{ inputs.expected_commit }}"
+            "$SOURCE_BRANCH" "$EXPECTED_COMMIT"
 
       - name: Read release metadata
         id: release-meta
@@ -469,3 +477,9 @@ jobs:
           path: ${{ runner.temp }}/preview-stage-record.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Scrub ephemeral release credentials
+        if: always()
+        run: |
+          rm -f -- "$RUNNER_TEMP/remotemic-release.agekey"
+          rm -rf -- "$GITHUB_WORKSPACE/.private-release"

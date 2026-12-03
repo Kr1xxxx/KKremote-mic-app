@@ -104,7 +104,8 @@ jq -s -S \
 
 # The line-oriented generator input is deliberately outside the staged bundle.
 # Only the canonical public payload and its signed manifest may enter the artifact.
-/bin/mv "$asset_jsonl" "/private/tmp/sayall-release-assets-consumed.$$.jsonl"
+consumed_jsonl="$(/usr/bin/mktemp /private/tmp/sayall-release-assets-consumed.XXXXXX)"
+/bin/mv -f -- "$asset_jsonl" "$consumed_jsonl"
 
 jq -e --argjson assetCount "$asset_count" '
   .schemaVersion == 2 and

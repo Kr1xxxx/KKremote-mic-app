@@ -2685,7 +2685,7 @@ struct SettingsPageRegressionTests {
         #expect(modelSource.contains("RECORDING ASSET playback_failed"))
         #expect(modelSource.contains("record_id=\\(asset.id.uuidString)"))
         #expect(modelSource.contains("session_id=\\(asset.sessionID.uuidString)"))
-        #expect(modelSource.contains("AppLogger.stableToken(asset.applicationKey"))
+        #expect(modelSource.contains("application_key_present=\\(asset.applicationKey != nil)"))
         #expect(modelSource.contains("reason=\\(failure.logReason)"))
         #expect(modelSource.contains("stage=\\(stage.rawValue)"))
         #expect(modelSource.contains("RECORDING ASSET playback_integrity"))

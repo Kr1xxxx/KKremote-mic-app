@@ -171,8 +171,11 @@ extension AppSettings {
         var affected: [String] = []
         guard Set(options.applicationReplacements.values).count == options.applicationReplacements.values.count else { throw PortableTransferError.invalid("不能用多个 App 配置替换同一配置") }
         for a in p.applications {
+            guard let focusStrategy = CustomApplicationFocusStrategy(rawValue: a.focusStrategy.rawValue) else {
+                throw PortableTransferError.invalid("聚焦策略")
+            }
             var profile = CustomApplicationProfile(displayName: a.displayName,bundleIdentifier: a.bundleIdentifier,
-                applicationPath: "",focusStrategy: .init(rawValue: a.focusStrategy.rawValue)!,
+                applicationPath: "",focusStrategy: focusStrategy,
                 focusShortcut: p.shortcuts.first { $0.id == a.shortcutID }.map(Self.shortcut),
                 accessibilityTarget: p.focusTargets.first { $0.id == a.focusTargetID }?.target.map(Self.target))
             if !options.createCopies, options.applicationReplacements[a.id] == nil, let same = profiles.first(where: { $0.displayName == profile.displayName && $0.bundleIdentifier == profile.bundleIdentifier && $0.focusStrategy == profile.focusStrategy && $0.focusShortcut == profile.focusShortcut && $0.accessibilityTarget == profile.accessibilityTarget }) {
@@ -251,7 +254,10 @@ extension AppSettings {
             c["formatVersion"] = 2; c["unifiedBaseBindings"] = try Self.json(unified)
             c["customMappingEnabled"] = m.customMappingEnabled; c["buttonBindings"] = actions
             c["buttonShortcuts"] = shortcuts; c["buttonApplicationProfileIDs"] = apps; c["secondaryButtonBindings"] = secondary
-            c["buttonRapidPressEnabled"] = Dictionary(uniqueKeysWithValues: m.rapidPressControls.map { ($0.replacingOccurrences(of: "-",with: "_"),true) })
+            c["buttonRapidPressEnabled"] = Dictionary(
+                m.rapidPressControls.map { ($0.replacingOccurrences(of: "-", with: "_"), true) },
+                uniquingKeysWith: { _, latest in latest }
+            )
         }
         envelope["configuration"] = c; envelope["pendingApplications"] = pending.sorted()
         let after = try JSONSerialization.data(withJSONObject: envelope,options: [.sortedKeys])

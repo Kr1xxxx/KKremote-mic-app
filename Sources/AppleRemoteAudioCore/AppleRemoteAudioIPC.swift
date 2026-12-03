@@ -18,10 +18,13 @@ public enum AppleRemoteAudioIPC {
         }
     }
 
+    public static let maximumFrameLength = 1_048_576
+
     public static func encode(_ frame: Frame) -> Data {
         var body = Data([frame.kind.rawValue])
         body.append(frame.payload)
-        var length = UInt32(body.count).bigEndian
+        guard let rawLength = UInt32(exactly: body.count) else { return Data() }
+        var length = rawLength.bigEndian
         var result = Data(bytes: &length, count: MemoryLayout<UInt32>.size)
         result.append(body)
         return result
@@ -40,11 +43,16 @@ public enum AppleRemoteAudioIPC {
         var frames: [Frame] = []
         while buffer.count >= 4 {
             let start = buffer.startIndex
-            let length = Int(buffer[start]) << 24
-                | Int(buffer[buffer.index(start, offsetBy: 1)]) << 16
-                | Int(buffer[buffer.index(start, offsetBy: 2)]) << 8
-                | Int(buffer[buffer.index(start, offsetBy: 3)])
-            guard length >= 1, buffer.count >= 4 + length else { break }
+            let rawLength = UInt32(buffer[start]) << 24
+                | UInt32(buffer[buffer.index(start, offsetBy: 1)]) << 16
+                | UInt32(buffer[buffer.index(start, offsetBy: 2)]) << 8
+                | UInt32(buffer[buffer.index(start, offsetBy: 3)])
+            guard rawLength >= 1, rawLength <= UInt32(maximumFrameLength) else {
+                buffer.removeAll(keepingCapacity: false)
+                break
+            }
+            let length = Int(rawLength)
+            guard buffer.count >= 4 + length else { break }
             let kindIndex = buffer.index(start, offsetBy: 4)
             let kind = Kind(rawValue: buffer[kindIndex])
             if let kind {
@@ -59,8 +67,11 @@ public enum AppleRemoteAudioIPC {
 
     public static func samples(from frame: Frame) -> [Int16] {
         guard frame.kind == .pcm, frame.payload.count.isMultiple(of: 2) else { return [] }
-        return stride(from: 0, to: frame.payload.count, by: 2).map {
-            Int16(bitPattern: UInt16(frame.payload[$0]) | (UInt16(frame.payload[$0 + 1]) << 8))
+        let start = frame.payload.startIndex
+        return stride(from: 0, to: frame.payload.count, by: 2).map { offset in
+            let lo = UInt16(frame.payload[frame.payload.index(start, offsetBy: offset)])
+            let hi = UInt16(frame.payload[frame.payload.index(start, offsetBy: offset + 1)])
+            return Int16(bitPattern: lo | (hi << 8))
         }
     }
 }

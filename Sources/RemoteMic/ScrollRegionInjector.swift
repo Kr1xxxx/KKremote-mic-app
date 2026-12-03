@@ -780,9 +780,10 @@ enum ScrollRegionInjector {
               CFGetTypeID(position) == AXValueGetTypeID(),
               CFGetTypeID(sizeValue) == AXValueGetTypeID()
         else { return nil }
-        AXValueGetValue(position as! AXValue, .cgPoint, &origin)
-        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-        guard size.width > 0, size.height > 0 else { return nil }
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(sizeValue as! AXValue, .cgSize, &size),
+              size.width > 0, size.height > 0
+        else { return nil }
         return CGRect(origin: origin, size: size)
     }
 }

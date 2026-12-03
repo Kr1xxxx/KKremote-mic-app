@@ -61,15 +61,38 @@ enum HardwareAnnouncementSource {
         return defaultURL
     }
 
-    private static func isAllowed(_ url: URL) -> Bool {
+    static func isAllowed(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
-        if url.scheme == "https" && host == "download.sayall.app" { return true }
-        if url.scheme == "https" && host == "raw.githubusercontent.com" { return true }
+        let scheme = url.scheme?.lowercased()
+        if scheme == "https" && host == "download.sayall.app" { return true }
+        if scheme == "https" && host == "raw.githubusercontent.com" { return true }
+        return false
+    }
+
+    static func isAllowedDownloadURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else { return false }
+        return host == "sayall.app"
+            || host == "download.sayall.app"
+            || host == "github.com"
+            || host == "raw.githubusercontent.com"
+    }
+
+    static func isAllowedResponseURL(_ url: URL, requestedURL: URL) -> Bool {
+        if isAllowed(url) { return true }
+        if requestedURL.scheme?.lowercased() == "http",
+           requestedURL.host?.lowercased() == "127.0.0.1",
+           url.scheme?.lowercased() == "http",
+           url.host?.lowercased() == "127.0.0.1" {
+            return true
+        }
         return false
     }
 }
 
 final class HardwareAnnouncementStore: ObservableObject {
+    private static let maximumResponseBytes = 256 * 1_024
+
     @Published private(set) var announcements: [HardwareAnnouncement] = []
     @Published private(set) var isLoading = false
 
@@ -99,7 +122,8 @@ final class HardwareAnnouncementStore: ObservableObject {
         let generation = requestGeneration
         isLoading = true
         logger("HARDWARE ANNOUNCEMENT request_started")
-        var request = URLRequest(url: sourceURL())
+        let requestedURL = sourceURL()
+        var request = URLRequest(url: requestedURL)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 30
         let task = session.dataTask(with: request) { [weak self] data, response, error in
@@ -113,7 +137,9 @@ final class HardwareAnnouncementStore: ObservableObject {
                 guard error == nil,
                       let http = response as? HTTPURLResponse,
                       (200..<300).contains(http.statusCode),
+                      http.url.map({ HardwareAnnouncementSource.isAllowedResponseURL($0, requestedURL: requestedURL) }) ?? true,
                       let data,
+                      data.count <= Self.maximumResponseBytes,
                       let envelope = try? JSONDecoder.hardwareAnnouncement.decode(
                         HardwareAnnouncementEnvelope.self,
                         from: data
@@ -124,7 +150,7 @@ final class HardwareAnnouncementStore: ObservableObject {
                     return
                 }
                 self.announcements = envelope.announcements.filter {
-                    !$0.isExpired && $0.downloadURL.scheme?.lowercased() == "https"
+                    !$0.isExpired && HardwareAnnouncementSource.isAllowedDownloadURL($0.downloadURL)
                 }
                 self.logger(
                     "HARDWARE ANNOUNCEMENT request_succeeded " +

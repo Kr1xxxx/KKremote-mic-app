@@ -4822,7 +4822,7 @@ struct SettingsView: View {
         mappingHoldSave.record(outcome, retry: .hold(mode), target: .init(profileID: profile, deviceID: device, button: button, trigger: nil))
         mappingHoldSave.holdActions = ButtonTrigger.allCases.map { mappingConfiguration(for: button, trigger: $0) }
         mappingHoldSave.holdMode = mappingHoldMode(for: button)
-        AppLogger.shared.write("BUTTON CONFIGURATION operation_id=\(operationID) scope=\(profile == nil ? "base" : "profile") button=\(button.rawValue) action=hold mode=\(mode.rawValue) phase=completed result=\(String(describing: outcome)) reason=\(outcome == .saved ? "storage_confirmed" : outcome == .unknown ? "reload_failed" : "storage_failed")")
+        AppLogger.shared.write("BUTTON CONFIGURATION operation_id=\(operationID) scope=\(profile == nil ? "base" : "profile") button=\(button.rawValue) action=hold mode=\(mode.rawValue) phase=completed result=\(outcome.rawValue) reason=\(outcome == .saved ? "storage_confirmed" : outcome == .unknown ? "reload_failed" : "storage_failed")")
         return outcome
     }
 
@@ -4858,7 +4858,7 @@ struct SettingsView: View {
             let outcome = setMappingHoldMode(.once, for: button, parentOperationID: operationID)
             mappingActionSave.holdClearedByActionChange = outcome == .saved
             mappingActionSave.holdClearFailedByActionChange = outcome != .saved
-            AppLogger.shared.write("BUTTON CONFIGURATION operation_id=\(operationID) action=hold_reconcile trigger=\(trigger.rawValue) previous=\(previousHold.rawValue) phase=completed result=\(String(describing: outcome))")
+            AppLogger.shared.write("BUTTON CONFIGURATION operation_id=\(operationID) action=hold_reconcile trigger=\(trigger.rawValue) previous=\(previousHold.rawValue) phase=completed result=\(outcome.rawValue)")
             return
         }
 
@@ -8559,12 +8559,16 @@ struct SettingsView: View {
         importConfiguration(from: url, source: "settings_panel")
     }
 
-    private func importConfiguration(from url: URL, source: String) {
+    private func importConfiguration(
+        from url: URL,
+        preloadedData: Data? = nil,
+        source: String
+    ) {
         configurationImportSequence += 1
         let operationID = configurationImportSequence
         AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=requested source=\(source)")
         do {
-            let data = try MacConfigurationBackup.read(url)
+            let data = try preloadedData ?? MacConfigurationBackup.read(url)
             let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             if object?["format"] as? String == MacConfigurationBackup.format {
                 let backup = try MacConfigurationBackup.decode(data, version: currentVersion)
@@ -8585,6 +8589,17 @@ struct SettingsView: View {
                 AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=submitted result=awaiting_review")
                 return
             } else {
+                if source != "settings_panel" && source != "settings_drop" {
+                    let alert = NSAlert()
+                    alert.messageText = localization.text("configuration.import.restore_title")
+                    alert.informativeText = localization.text("configuration.import.restore_detail")
+                    alert.addButton(withTitle: localization.text("configuration.import.prompt"))
+                    alert.addButton(withTitle: localization.text("configuration.import.cancel"))
+                    guard alert.runModal() == .alertFirstButtonReturn else {
+                        AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=cancelled result=no_write")
+                        return
+                    }
+                }
                 try model.importConfiguration(from: data)
             }
             AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=completed result=stored")
@@ -8625,13 +8640,14 @@ struct SettingsView: View {
     private func routePendingButtonProfileImportIfNeeded() {
         guard let request = buttonProfileImportRequests.pendingRequest else { return }
         do {
-            let destination = try ConfigurationImportDestination.detect(MacConfigurationBackup.read(request.url))
+            let data = try MacConfigurationBackup.read(request.url)
+            let destination = try ConfigurationImportDestination.detect(data)
             let section: SettingsSection = destination == .buttonProfiles && macroFeature.isButtonProfilesVisible
                 ? .buttonProfiles : .about
             let alreadyMounted = selectedSection == section
             selectedSection = section
             if alreadyMounted || !macroFeature.isFeatureVisible {
-                consumePendingButtonProfileImportIfNeeded()
+                consumePendingButtonProfileImportIfNeeded(preloadedData: data)
             }
         } catch {
             selectedSection = .about
@@ -8645,13 +8661,14 @@ struct SettingsView: View {
         }
     }
 
-    private func consumePendingButtonProfileImportIfNeeded() {
+    private func consumePendingButtonProfileImportIfNeeded(preloadedData: Data? = nil) {
         guard let request = buttonProfileImportRequests.pendingRequest else { return }
         do {
-            let destination = try ConfigurationImportDestination.detect(MacConfigurationBackup.read(request.url))
+            let data = try preloadedData ?? MacConfigurationBackup.read(request.url)
+            let destination = try ConfigurationImportDestination.detect(data)
             buttonProfileImportRequests.clear()
             if destination == .settings {
-                importConfiguration(from: request.url, source: request.source)
+                importConfiguration(from: request.url, preloadedData: data, source: request.source)
             } else if macroFeature.requestButtonProfileImport(from: request.url) {
                 AppLogger.shared.write(
                     "BUTTON_PROFILE_IMPORT phase=started result=accepted " +
