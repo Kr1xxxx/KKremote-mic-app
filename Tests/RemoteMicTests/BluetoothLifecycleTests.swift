@@ -1465,8 +1465,10 @@ struct BluetoothLifecycleTests {
         policy.bypassCachedTarget(at: 100)
         #expect(!policy.allowsCachedTargetRetrieval)
         #expect(policy.consecutiveFailureCount == 0)
-        #expect(!policy.shouldRetrieveCachedTarget(at: 110))
-        #expect(policy.shouldRetrieveCachedTarget(at: 160))
+        let duringCooldown = policy.shouldRetrieveCachedTarget(at: 110)
+        #expect(!duringCooldown)
+        let afterCooldown = policy.shouldRetrieveCachedTarget(at: 160)
+        #expect(afterCooldown)
     }
 
     @Test func bleStabilityGuardsAreWiredInProductionBridgeAndModel() throws {
