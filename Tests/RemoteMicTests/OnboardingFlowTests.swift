@@ -3034,7 +3034,7 @@ struct OnboardingFlowTests {
         #expect(source.contains("let model: BridgeAppModel"))
         #expect(!source.contains("@ObservedObject var model: BridgeAppModel"))
         #expect(!source.contains("@ObservedObject private var settings: AppSettings"))
-        #expect(source.contains("settings.$isOnboardingComplete.removeDuplicates()"))
+        #expect(source.contains("settings.$onboardingCompletedVersion"))
     }
 
     @Test func observedRemoteButtonRequestsOnlyOneRecoveryWhileBluetoothIsDisconnected() {

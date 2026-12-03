@@ -67,7 +67,11 @@ struct RemoteMicRootView: View {
         }
         // 窗口根挂一次：气泡覆盖整个窗口，`noticeAnchor` 上报的坐标也在这套坐标系里换算。
         .noticeHost()
-        .onReceive(settings.$isOnboardingComplete.removeDuplicates()) { complete in
+        .onReceive(
+            settings.$onboardingCompletedVersion
+                .map { $0 >= AppSettings.currentOnboardingVersion }
+                .removeDuplicates()
+        ) { complete in
             isOnboardingComplete = complete
         }
         .onAppear {
