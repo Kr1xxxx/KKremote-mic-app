@@ -93,6 +93,8 @@ def verify_asset(path, scratch):
                     if stat.S_ISLNK(entry.external_attr >> 16):
                         target = archive.read(entry).decode()
                         resolved = PurePosixPath(entry.filename).parent / target
+                        if PurePosixPath(target).is_absolute() or resolved.is_absolute():
+                            raise RuntimeError("escaping archive link")
                         depth = 0
                         for part in resolved.parts:
                             depth += -1 if part == ".." else 1
