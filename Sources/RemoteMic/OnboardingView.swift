@@ -4547,7 +4547,7 @@ struct OnboardingView: View {
             if settings.onboardingVoiceBindingPreference != .documentedDefault {
                 settings.setOnboardingVoiceBindingPreference(.documentedDefault)
             }
-            if AppBrandIdentity.current.isMIsay, settings.onboardingVoiceTool == .unselected {
+            if AppBrandIdentity.current.isMIsay, settings.onboardingVoiceTool != .doubao {
                 settings.setOnboardingVoiceTool(.doubao)
             }
             refreshVoiceToolAvailability()

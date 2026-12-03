@@ -104,7 +104,6 @@ final class ActionFeedbackWindowCoordinator {
                 panel.contentView = nil
             }
             panel = nil
-            hostingView?.rootView = AnyView(EmptyView())
             hostingView = nil
             if loggedPresentationID != nil {
                 loggedPresentationID = nil

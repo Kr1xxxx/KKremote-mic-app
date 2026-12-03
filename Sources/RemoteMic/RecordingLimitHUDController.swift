@@ -506,7 +506,6 @@ final class RecordingLimitHUDController {
             panel.contentView = nil
         }
         panel = nil
-        hostingView?.rootView = AnyView(EmptyView())
         hostingView = nil
         panelWindowDelegate = nil
         if displayMode != .hidden {

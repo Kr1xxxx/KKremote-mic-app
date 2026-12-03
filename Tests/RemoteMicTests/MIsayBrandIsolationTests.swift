@@ -353,4 +353,40 @@ struct MIsayBrandIsolationTests {
         )
         #expect(!settingsSource.contains("import Charts"))
     }
+
+    @Test func shouldRestoreNativeKeyMapperHonorsPersistedRecoveryRecord() {
+        let suiteName = "MIsayNativeKeyRecovery.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let keys = [
+            BridgeAppModel.siriNativeKeyRecoveryKey,
+            BridgeAppModel.chromecastNativeKeyRecoveryKey,
+        ]
+        for key in keys {
+            #expect(!BridgeAppModel.shouldRestoreNativeKeyMapper(
+                hasCreated: false,
+                recoveryKey: key,
+                defaults: defaults
+            ))
+            #expect(BridgeAppModel.shouldRestoreNativeKeyMapper(
+                hasCreated: true,
+                recoveryKey: key,
+                defaults: defaults
+            ))
+
+            defaults.set(Data("{\"bootSession\":\"test\"}".utf8), forKey: key)
+            #expect(BridgeAppModel.shouldRestoreNativeKeyMapper(
+                hasCreated: false,
+                recoveryKey: key,
+                defaults: defaults
+            ))
+            defaults.removeObject(forKey: key)
+            #expect(!BridgeAppModel.shouldRestoreNativeKeyMapper(
+                hasCreated: false,
+                recoveryKey: key,
+                defaults: defaults
+            ))
+        }
+    }
 }

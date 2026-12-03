@@ -1064,11 +1064,36 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private lazy var webRemoteClient: WebRemoteRelayClient = makeWebRemoteClient()
     private let voiceFunctionMapper = RemoteVoiceFunctionMapper()
     private let remoteNativeKeyMapper = RemoteNativeKeyMapper()
+    static let siriNativeKeyRecoveryKey = "sayall.native-key-mapping-recovery.siri.v1"
+    static let chromecastNativeKeyRecoveryKey = "sayall.native-key-mapping-recovery.chromecast.v1"
+
+    static func shouldRestoreNativeKeyMapper(
+        hasCreated: Bool,
+        recoveryKey: String,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        hasCreated || defaults.data(forKey: recoveryKey) != nil
+    }
+
+    private var shouldRestoreSiriNativeKeyMapper: Bool {
+        Self.shouldRestoreNativeKeyMapper(
+            hasCreated: hasCreatedSiriNativeKeyMapper,
+            recoveryKey: Self.siriNativeKeyRecoveryKey
+        )
+    }
+
+    private var shouldRestoreChromecastNativeKeyMapper: Bool {
+        Self.shouldRestoreNativeKeyMapper(
+            hasCreated: hasCreatedChromecastNativeKeyMapper,
+            recoveryKey: Self.chromecastNativeKeyRecoveryKey
+        )
+    }
+
     private var hasCreatedSiriNativeKeyMapper = false
     private lazy var siriNativeKeyMapper: RemoteNativeKeyMapper = {
         hasCreatedSiriNativeKeyMapper = true
         return RemoteNativeKeyMapper(
-            family: "siri_remote", mappings: [], recoveryKey: "sayall.native-key-mapping-recovery.siri.v1",
+            family: "siri_remote", mappings: [], recoveryKey: Self.siriNativeKeyRecoveryKey,
             serviceProvider: { RemoteVoiceFunctionMapper.systemServices(vendor: 0x004c, products: SiriRemoteFeatureIntegration.nativeInputProductIDs) }
         )
     }()
@@ -1076,7 +1101,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private lazy var chromecastNativeKeyMapper: RemoteNativeKeyMapper = {
         hasCreatedChromecastNativeKeyMapper = true
         return RemoteNativeKeyMapper(
-            family: "chromecast", mappings: [], recoveryKey: "sayall.native-key-mapping-recovery.chromecast.v1",
+            family: "chromecast", mappings: [], recoveryKey: Self.chromecastNativeKeyRecoveryKey,
             serviceProvider: { RemoteVoiceFunctionMapper.systemServices(vendor: 0x18d1, products: ChromecastFeatureIntegration.nativeInputProductIDs) }
         )
     }()
@@ -1122,6 +1147,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             ))
         )
     }()
+
+    private func stopMousePointerMotionIfCreated(reason: String) {
+        guard hasCreatedMousePointerMotion else { return }
+        mousePointerMotion.stopAll(reason: reason)
+    }
     /// 只有成功移动后的短暂窗口内，OK 才改为单击；编辑器打开时不抢占 OK。
     private lazy var mouseClickOnOK = MouseClickOnOKController(
         isEnabled: { [weak self] in
@@ -1906,7 +1936,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return true
         }
         siriRemoteFeature.restoreNativeInput = { [weak self] in
-            guard let self, self.hasCreatedSiriNativeKeyMapper else { return }
+            guard let self, self.shouldRestoreSiriNativeKeyMapper else { return }
             self.siriNativeKeyMapper.restore()
         }
         siriRemoteFeature.onConnection = { [weak self] connection in
@@ -1944,33 +1974,47 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             self.logRemoteCardStatusChanges()
         }
         siriRemoteFeature.onTouchFeedback = { [weak self] feedback in
-            guard let self else { return }
-            siriRemoteCursorFeedback.setVisualFeedbackEnabled(
-                settings.siriRemoteCursorFeedbackVisible
-            )
-            if case .clicked = feedback {
-                _ = siriRemoteCursorFeedback.activateHoveredElementIfAvailable()
+            let apply: () -> Void = { [weak self] in
+                guard let self else { return }
+                siriRemoteCursorFeedback.setVisualFeedbackEnabled(
+                    settings.siriRemoteCursorFeedbackVisible
+                )
+                if case .clicked = feedback {
+                    _ = siriRemoteCursorFeedback.activateHoveredElementIfAvailable()
+                }
+                siriRemoteCursorFeedback.handle(
+                    feedback,
+                    scrollArrowReversed: settings.siriRemoteScrollArrowReversed
+                )
             }
-            siriRemoteCursorFeedback.handle(
-                feedback,
-                scrollArrowReversed: settings.siriRemoteScrollArrowReversed
-            )
+            if Thread.isMainThread {
+                apply()
+            } else {
+                DispatchQueue.main.async(execute: apply)
+            }
         }
         siriRemoteFeature.onContextualScroll = { [weak self] pixels in
             self?.handleAppleRemoteContextualScroll(pixels) ?? false
         }
         siriRemoteFeature.onCenterTapConfirmation = { [weak self] _ in
-            guard let self else { return false }
-            if self.appleRemoteAppSwitcherSession.isActive {
-                self.appleRemoteAppSwitcherTouchConfirmationCount += 1
-                let confirmed = self.appleRemoteAppSwitcherSession.confirm()
-                self.finishAppleRemoteAppSwitcher(
-                    reason: confirmed ? "touch_confirmed" : "touch_confirm_failed",
-                    confirmed: confirmed
-                )
-                return confirmed
+            let confirm: () -> Bool = { [weak self] in
+                guard let self else { return false }
+                if self.appleRemoteAppSwitcherSession.isActive {
+                    self.appleRemoteAppSwitcherTouchConfirmationCount += 1
+                    let confirmed = self.appleRemoteAppSwitcherSession.confirm()
+                    self.finishAppleRemoteAppSwitcher(
+                        reason: confirmed ? "touch_confirmed" : "touch_confirm_failed",
+                        confirmed: confirmed
+                    )
+                    return confirmed
+                }
+                guard self.hasCreatedSiriRemoteCursorFeedback else { return false }
+                return self.siriRemoteCursorFeedback.activateHoveredElementIfAvailable()
             }
-            return self.siriRemoteCursorFeedback.activateHoveredElementIfAvailable()
+            if Thread.isMainThread {
+                return confirm()
+            }
+            return DispatchQueue.main.sync(execute: confirm)
         }
         siriRemoteFeature.onPowerSnapshot = { [weak self] snapshot in
             self?.handleAppleRemotePowerSnapshot(snapshot)
@@ -2010,7 +2054,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             self?.chromecastNativeKeyMapper.prepare(additionalSources: sources) == true
         }
         chromecastFeature.restoreNativeInput = { [weak self] in
-            guard let self, self.hasCreatedChromecastNativeKeyMapper else { return }
+            guard let self, self.shouldRestoreChromecastNativeKeyMapper else { return }
             self.chromecastNativeKeyMapper.restore()
         }
         chromecastFeature.onControlEvent = { [weak self] event in
@@ -2084,9 +2128,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            if self.hasCreatedMousePointerMotion {
-                self.mousePointerMotion.stopAll(reason: "display_changed")
-            }
+            self.stopMousePointerMotionIfCreated(reason: "display_changed")
             if self.hasCreatedMouseCursorIndicator {
                 self.mouseCursorIndicator.hide(reason: "display_changed")
             }
@@ -2105,9 +2147,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         hidMonitorRebuildWorkItem = nil
         hidMonitorRebuildPending = false
         cancelConfiguredButtonInteractions(reason: "app_stop")
-        if hasCreatedMousePointerMotion {
-            mousePointerMotion.stopAll(reason: "app_stop")
-        }
+        stopMousePointerMotionIfCreated(reason: "app_stop")
         if hasCreatedMouseCursorIndicator {
             mouseCursorIndicator.stop()
         }
@@ -2264,10 +2304,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         voiceFunctionMapper.restore()
         remoteNativeKeyMapper.restore()
-        if hasCreatedSiriNativeKeyMapper {
+        if shouldRestoreSiriNativeKeyMapper {
             siriNativeKeyMapper.restore()
         }
-        if hasCreatedChromecastNativeKeyMapper {
+        if shouldRestoreChromecastNativeKeyMapper {
             chromecastNativeKeyMapper.restore()
         }
         if let terminationObserver {
@@ -3251,6 +3291,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     }
                 }
                 if self.macMicrophoneEnabled,
+                   self.hasCreatedMacMicrophoneSession,
                    !inputs.contains(where: { $0.uid == self.settings.macMicrophoneInputUID }) {
                     self.macMicrophoneSession.stop(failure: .inputUnavailable)
                 }
@@ -3441,7 +3482,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         cancelConfiguredButtonInteractions(reason: "master_control_disabled")
         hidMonitors.values.forEach { $0.cancelConfiguredInteractions(reason: "master_control_disabled") }
         discoveryHIDMonitor?.cancelConfiguredInteractions(reason: "master_control_disabled")
-        mousePointerMotion.stopAll(reason: "master_control_disabled")
+        stopMousePointerMotionIfCreated(reason: "master_control_disabled")
         endHeldKeyExecution(reason: "master_control_disabled")
         stopLongRecording(reason: "master_control_disabled")
 
@@ -3578,7 +3619,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     ) {
         refreshSelectedAudioDeviceSampleRate()
         if macMicrophoneState.isActive {
-            macMicrophoneSession.stop(failure: .interrupted)
+            if hasCreatedMacMicrophoneSession {
+                macMicrophoneSession.stop(failure: .interrupted)
+            }
             completion(false)
             return
         }
@@ -3624,7 +3667,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         guard started, changed else { return }
         if event.isSuspending {
             pendingSystemWakeBluetoothRecovery = false
-            macMicrophoneSession.stop(failure: .interrupted)
+            if hasCreatedMacMicrophoneSession {
+                macMicrophoneSession.stop(failure: .interrupted)
+            }
         }
         setBluetoothSystemSuspended(
             systemAudioSuspensionState.isSuspended,
@@ -4359,6 +4404,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         restartSiriRemote: Bool = true
     ) {
         if macMicrophoneEnabled,
+           hasCreatedMacMicrophoneSession,
            macMicrophoneMonitoredMode != settings.voiceKeyMode || macMicrophoneMonitoredGesture != macMicrophoneVoiceGesture {
             macMicrophoneSession.stop(failure: .interrupted)
         }
@@ -4370,10 +4416,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 chromecastAppSwitcher.cancel(reason: "mapping_or_permission_unavailable")
             }
             remoteNativeKeyMapper.restore()
-            if hasCreatedSiriNativeKeyMapper {
+            if shouldRestoreSiriNativeKeyMapper {
                 siriNativeKeyMapper.restore()
             }
-            if hasCreatedChromecastNativeKeyMapper {
+            if shouldRestoreChromecastNativeKeyMapper {
                 chromecastNativeKeyMapper.restore()
             }
         }
@@ -5027,7 +5073,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     distance: configured.resolvedMouseMoveDistance
                 )
             }, endMotion: { [weak self] token, reason in
-                self?.mousePointerMotion.end(token, reason: reason)
+                guard let self, self.hasCreatedMousePointerMotion else { return }
+                self.mousePointerMotion.end(token, reason: reason)
             })
     }
 
@@ -5083,7 +5130,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     }
 
     private func stopHIDMonitors() {
-        mousePointerMotion.stopAll(reason: "hid_monitors_stopped")
+        stopMousePointerMotionIfCreated(reason: "hid_monitors_stopped")
         hidMonitors.values.forEach { $0.stop() }
         discoveryHIDMonitor?.stop()
         hidMonitors.removeAll()
@@ -5186,7 +5233,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 source: Self.commonPhraseHIDSource(profileID)
             ) == true
             if handled {
-                self.mousePointerMotion.stopAll(reason: "common_phrases")
+                self.stopMousePointerMotionIfCreated(reason: "common_phrases")
             }
             return handled
         }
@@ -5206,10 +5253,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
         }
         monitor.endMouseMotion = { [weak self] token, reason in
-            self?.mousePointerMotion.end(token, reason: reason)
+            guard let self, self.hasCreatedMousePointerMotion else { return }
+            self.mousePointerMotion.end(token, reason: reason)
         }
         monitor.onMouseMotionStop = { [weak self] reason in
-            self?.mousePointerMotion.stopAll(reason: reason)
+            self?.stopMousePointerMotionIfCreated(reason: reason)
         }
         monitor.onInputReset = { [weak self] profileID in
             if self?.buttonGestureLearningProfileID == profileID {
@@ -5361,8 +5409,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return
         }
         settings.voiceFnTapModeEnabled = false
-        voiceFnTapSession.setEnabled(false) { [weak self] in
-            self?.applyHIDSettings(restartSiriRemote: false)
+        if hasCreatedVoiceFnTapSession {
+            voiceFnTapSession.setEnabled(false) { [weak self] in
+                self?.applyHIDSettings(restartSiriRemote: false)
+            }
+        } else {
+            applyHIDSettings(restartSiriRemote: false)
         }
     }
 
@@ -5378,7 +5430,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 throw error
             }
         }
-        preferredInputSourceMonitor.endVoiceSession()
+        if hasCreatedPreferredInputSourceMonitor {
+            preferredInputSourceMonitor.endVoiceSession()
+        }
         applyAudioSettings(reason: "configuration_import")
         applyHIDSettings()
     }
@@ -5398,7 +5452,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
             throw AppConfigurationError.unsafeVoiceKeyChange
         }
-        if changedVoiceKeyConfiguration {
+        if changedVoiceKeyConfiguration, hasCreatedPreferredInputSourceMonitor {
             preferredInputSourceMonitor.endVoiceSession()
         }
         applyAudioSettings(reason: "configuration_import")
@@ -5424,16 +5478,23 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
             return
         }
-        preferredInputSourceMonitor.endVoiceSession()
+        if hasCreatedPreferredInputSourceMonitor {
+            preferredInputSourceMonitor.endVoiceSession()
+        }
         if mode != .function {
             settings.voiceFnTapModeEnabled = false
-            voiceFnTapSession.setEnabled(false) { [weak self] in
+            let finishModeChange: () -> Void = { [weak self] in
                 guard let self else { return }
                 self.settings.voiceKeyMode = mode
                 self.applyHIDSettings(restartSiriRemote: false)
                 AppLogger.shared.write(
                     "VOICE KEY mode_change completed from=\(previousMode) to=\(mode.rawValue) result=applied"
                 )
+            }
+            if hasCreatedVoiceFnTapSession {
+                voiceFnTapSession.setEnabled(false, completion: finishModeChange)
+            } else {
+                finishModeChange()
             }
             return
         }
@@ -5455,7 +5516,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
 
         var powerKeySuppressed = applyVoiceFunctionMapping(neutralizeVoiceKey: true)
         guard voiceFunctionMapper.isVoiceKeyNeutralized else {
-            voiceFnTapSession.setEnabled(false)
+            if hasCreatedVoiceFnTapSession {
+                voiceFnTapSession.setEnabled(false)
+            }
             if HIDMappingRecoveryPolicy.shouldPreserveFnTapPreferenceAfterMappingFailure(
                 hasMatchingServices: voiceFunctionMapper.hasMatchingServices
             ) {
@@ -5473,14 +5536,18 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return
         }
         settings.voiceFnTapModeEnabled = true
-        voiceFnTapSession.setEnabled(settings.masterControlEnabled)
+        if settings.masterControlEnabled || hasCreatedVoiceFnTapSession {
+            voiceFnTapSession.setEnabled(settings.masterControlEnabled)
+        }
         startHIDMonitors(powerKeySuppressed: powerKeySuppressed)
     }
 
     private func handleVoiceFnTapFailure(_ failure: VoiceFnTapFailure) {
         AppLogger.shared.write("VOICE FN TAP failed reason=\(failure.rawValue) fallback=hardware_fn")
         settings.voiceFnTapModeEnabled = false
-        voiceFnTapSession.setEnabled(false)
+        if hasCreatedVoiceFnTapSession {
+            voiceFnTapSession.setEnabled(false)
+        }
         applyHIDSettings(restartSiriRemote: false)
     }
 
@@ -6728,7 +6795,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                source: "apple:\(profileID.uuidString)"
            ) {
             if phase == .press {
-                mousePointerMotion.stopAll(reason: "common_phrases")
+                stopMousePointerMotionIfCreated(reason: "common_phrases")
             }
             return
         }
@@ -7211,7 +7278,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     }
 
     private func startAppleRemoteAppSwitcherLifecycle() {
-        mousePointerMotion.stopAll(reason: "app_switcher")
+        stopMousePointerMotionIfCreated(reason: "app_switcher")
         scheduleAppleRemoteAppSwitcherTimeout()
         appleRemoteAppSwitcherFrontmostMonitor?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -8043,7 +8110,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     "REMOTE PROFILE phase=failed result=missing reason=ready_bridge_without_identifier"
                 )
             }
-            voiceFnTapSession.resume()
+            if hasCreatedVoiceFnTapSession {
+                voiceFnTapSession.resume()
+            }
             if shouldReapplyHIDSettings {
                 applyHIDSettings(restartSiriRemote: false)
                 scheduleHIDMappingRecoveryIfNeeded(restartSiriRemote: false)
@@ -8105,7 +8174,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             applyDefaultMappingRemoteAfterConnectionChange()
         }
         if isConnected {
-            voiceFnTapSession.resume()
+            if hasCreatedVoiceFnTapSession {
+                voiceFnTapSession.resume()
+            }
             if shouldKeepVirtualAudioActive {
                 cancelVirtualAudioReleaseIfPending(trigger: "bluetooth_ready")
                 _ = ensureVirtualAudioOutputReady(reason: "bluetooth_ready")
@@ -8116,10 +8187,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                         "reasons=\(systemAudioSuspensionState.diagnostic)"
                 )
             }
-        } else {
+        } else if hasCreatedVoiceFnTapSession {
             voiceFnTapSession.suspend { [weak self] in
                 self?.releaseVirtualAudioOutputIfUnused(reason: "bluetooth_not_ready")
             }
+        } else {
+            releaseVirtualAudioOutputIfUnused(reason: "bluetooth_not_ready")
         }
     }
 
@@ -8336,7 +8409,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             longRecordingOpenTimer = nil
             AppLogger.shared.write("LONG RECORDING started")
         }
-        _ = voiceFnTapSession.startVoice()
+        if hasCreatedVoiceFnTapSession {
+            _ = voiceFnTapSession.startVoice()
+        }
         beginVoiceSessionIfNeeded(audioDiagnosticOperationID: diagnostic.operationID)
         if requiresAudioOutput && !outputReadyAtStart {
             let configurationTraceID = activeBluetoothVoiceTraceID
@@ -8467,9 +8542,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             longRecordingCloseTimer = nil
             AppLogger.shared.write("LONG RECORDING close_confirmed")
         }
-        let handledByFnTapMode = voiceFnTapSession.stopVoice { [weak self] in
-            self?.finalizeDeferredVoiceSessionTeardownIfIdle()
-        }
+        let handledByFnTapMode = hasCreatedVoiceFnTapSession
+            ? voiceFnTapSession.stopVoice { [weak self] in
+                self?.finalizeDeferredVoiceSessionTeardownIfIdle()
+            }
+            : false
         let traceID = activeBluetoothVoiceTraceID ?? 0
         let durationMilliseconds = bluetoothVoiceTraceStartedAt.map {
             max(0, Int(Date().timeIntervalSince($0) * 1_000))
@@ -8507,7 +8584,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         AppLogger.shared.write(
             "ATVV STREAM tail trace=\(traceID) model=\(bluetoothVoiceTraceModel.rawValue) " +
                 "route=\(bluetoothVoiceTraceRoute) " +
-                "fn_pressed_at_stop=\(preferredInputSourceMonitor.functionKeyIsPressedForDiagnostics) " +
+                "fn_pressed_at_stop=\(hasCreatedPreferredInputSourceMonitor && preferredInputSourceMonitor.functionKeyIsPressedForDiagnostics) " +
                 "last_audio_age_ms=\(tailSnapshot.lastAudioAgeMilliseconds.map(String.init) ?? "none") " +
                 "tail_ms=\(tailSnapshot.durationMilliseconds) " +
                 "tail_samples=\(tailSnapshot.sampleCount) " +
@@ -8778,7 +8855,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return
         }
         let deliveryGeneration = voiceAudioDeliveryDiagnostic.generation
-        let handledByFnTapMode = voiceFnTapSession.receive(samples)
+        let handledByFnTapMode = hasCreatedVoiceFnTapSession ? voiceFnTapSession.receive(samples) : false
         let enqueued: Bool
         if handledByFnTapMode || !settings.voiceAudioRoutingEnabled || voiceAudioRoutingRebindInFlight {
             enqueued = true
@@ -9598,7 +9675,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         if !macroFeature.isEditorActive,
            membershipFeature.claimsCommonPhrase(button: button.rawValue, source: phraseSource ?? "mobile:\(source.rawValue)") {
-            mousePointerMotion.stopAll(reason: "common_phrases")
+            stopMousePointerMotionIfCreated(reason: "common_phrases")
             _ = membershipFeature.handleCommonPhrase(button: button.rawValue, phase: "press", source: phraseSource ?? "mobile:\(source.rawValue)")
             _ = membershipFeature.handleCommonPhrase(button: button.rawValue, phase: "release", source: phraseSource ?? "mobile:\(source.rawValue)")
             return true
@@ -9646,9 +9723,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             profileID: profileID
         ).action == .appSwitcher
         if phase == .press && isSwitcherBinding {
-            mousePointerMotion.stopAll(reason: "app_switcher")
+            stopMousePointerMotionIfCreated(reason: "app_switcher")
         }
-        if mobileAppSwitcher.handle(
+        if hasCreatedMobileAppSwitcher, mobileAppSwitcher.handle(
             phase,
             button: button,
             isSwitcherBinding: isSwitcherBinding
@@ -9669,7 +9746,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             source: phraseSource ?? mobileSource
         ) {
             if phase == .press {
-                mousePointerMotion.stopAll(reason: "common_phrases")
+                stopMousePointerMotionIfCreated(reason: "common_phrases")
             }
             return true
         }
@@ -9720,7 +9797,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 source: "mobile:\(source.rawValue)",
                 reason: "app_switcher_started"
             )
-            mousePointerMotion.stopAll(reason: "app_switcher")
+            stopMousePointerMotionIfCreated(reason: "app_switcher")
             let started = mobileAppSwitcher.start(button: button)
             if started {
                 settings.recordButtonPress(control: .remoteButton(button), source: source)
@@ -9870,10 +9947,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if configured.action.isPageScroll ||
             configured.action == .scrollUp ||
             configured.action == .scrollDown {
-            mousePointerMotion.stopAll(reason: "scroll_action")
+            stopMousePointerMotionIfCreated(reason: "scroll_action")
         }
         if configured.action == .lockScreen {
-            mousePointerMotion.stopAll(reason: "lock_screen")
+            stopMousePointerMotionIfCreated(reason: "lock_screen")
         }
 
         let localization = LocalizationStore(
@@ -10773,7 +10850,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var hasActiveOrDrainingVoiceSession: Bool {
         bluetoothVoiceActive ||
             bluetoothVoiceDraining ||
-            voiceFnTapSession.requiresCleanupBeforeMapping ||
+            (hasCreatedVoiceFnTapSession && voiceFnTapSession.requiresCleanupBeforeMapping) ||
             activeMobileVoiceSource != nil ||
             stoppingMobileVoiceSource != nil ||
             pendingMobileVoiceStartSource != nil ||
@@ -11100,7 +11177,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         )
         if !accepted {
             mobileVoiceAudioEnqueueFailureCount += 1
-            if source == .macMicrophone { macMicrophoneSession.stop(failure: .capture) }
+            if source == .macMicrophone, hasCreatedMacMicrophoneSession {
+                macMicrophoneSession.stop(failure: .capture)
+            }
         }
         if mobileVoiceAudioBatchCount == 1 || mobileVoiceAudioBatchCount.isMultiple(of: 20) {
             AppLogger.shared.write(
@@ -11437,7 +11516,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if audioRecoveryRetryExhausted {
             resetAudioRecoveryRetryState()
         }
-        mousePointerMotion.stopAll(reason: "voice_started")
+        stopMousePointerMotionIfCreated(reason: "voice_started")
         privateFeature.startVoiceSession()
         cancelTestToneIfNeeded(
             statusMessage: LocalizedMessage("audio.test_tone.blocked_voice_active"),
@@ -11485,7 +11564,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
               activeMobileVoiceSource == nil,
               isStreaming
         else { return }
-        voiceTargetActivityMonitor.stop()
+        if hasCreatedVoiceTargetActivityMonitor {
+            voiceTargetActivityMonitor.stop()
+        }
         let endedAt = Date()
         if let voiceSessionStartedAt {
             // The receive path only counts samples; commit the local usage ledger
@@ -11533,7 +11614,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         if started,
            !settings.masterControlEnabled,
-           (!voiceFunctionMapper.isVoiceKeyNeutralized || voiceFnTapSession.isEnabled) {
+           (!voiceFunctionMapper.isVoiceKeyNeutralized || (hasCreatedVoiceFnTapSession && voiceFnTapSession.isEnabled)) {
             applyHIDSettings(allowVoiceKeyModeFallback: false, restartSiriRemote: false)
         }
     }
@@ -11632,7 +11713,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             if owner == .bluetooth {
                 cancelPendingCommandVoiceAudio(reason: "pending_down_cancelled")
             }
-            preferredInputSourceMonitor.endVoiceSession()
+            if hasCreatedPreferredInputSourceMonitor {
+                preferredInputSourceMonitor.endVoiceSession()
+            }
             isVoiceTriggerEnabled = true
             AppLogger.shared.write(
                 "VOICE KEY mode=\(mode.rawValue) pending_down_cancelled"
@@ -11646,7 +11729,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 if owner == .bluetooth {
                     cancelPendingCommandVoiceAudio(reason: "event_submit_failed")
                 }
-                preferredInputSourceMonitor.endVoiceSession()
+                if hasCreatedPreferredInputSourceMonitor {
+                    preferredInputSourceMonitor.endVoiceSession()
+                }
             }
             voiceKeyLatch.rollback(transition, owner: owner)
             AppLogger.shared.write(
@@ -11658,7 +11743,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         keyDiagnostic?.softwareKey(edge: edge, mode: mode.rawValue, result: "event_submitted")
         heldSoftwareVoiceKeyDiagnostic = shouldHold ? keyDiagnostic : nil
-        if mode != .function, !shouldHold {
+        if mode != .function, !shouldHold, hasCreatedPreferredInputSourceMonitor {
             preferredInputSourceMonitor.endVoiceSession()
         }
         if shouldHold {
@@ -11730,7 +11815,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             voiceKeyLatch.reset()
             pendingVoiceKeyMode = nil
             cancelPendingCommandVoiceAudio(reason: "forced_release")
-            preferredInputSourceMonitor.endVoiceSession()
+            if hasCreatedPreferredInputSourceMonitor {
+                preferredInputSourceMonitor.endVoiceSession()
+            }
             isVoiceTriggerEnabled = true
             keyDiagnostic?.softwareKey(edge: "up", mode: "unknown", result: "pending_down_cancelled")
             heldSoftwareVoiceKeyDiagnostic = nil
@@ -11760,7 +11847,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
 
         voiceKeyLatch.reset()
         self.heldVoiceKeyMode = nil
-        if heldVoiceKeyMode != .function {
+        if heldVoiceKeyMode != .function, hasCreatedPreferredInputSourceMonitor {
             preferredInputSourceMonitor.endVoiceSession()
         }
         isVoiceTriggerEnabled = true
@@ -12494,9 +12581,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     ) {
         let isSwitcherBinding = settings.action(for: button, profileID: profileID) == .appSwitcher
         if phase == .press && isSwitcherBinding {
-            mousePointerMotion.stopAll(reason: "app_switcher")
+            stopMousePointerMotionIfCreated(reason: "app_switcher")
         }
-        if chromecastAppSwitcher.handle(
+        if hasCreatedChromecastAppSwitcher, chromecastAppSwitcher.handle(
             phase, button: button,
             isSwitcherBinding: isSwitcherBinding
         ) { return }
@@ -12522,7 +12609,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             source: "chromecast:\(profileID.uuidString)"
         ) {
             if phase == .press {
-                mousePointerMotion.stopAll(reason: "common_phrases")
+                stopMousePointerMotionIfCreated(reason: "common_phrases")
             }
             return
         }
@@ -12629,7 +12716,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         if configured.action == .appSwitcher {
             cancelConfiguredButtonInteractions(source: "chromecast:\(profileID.uuidString)", reason: "app_switcher_started")
-            mousePointerMotion.stopAll(reason: "app_switcher")
+            stopMousePointerMotionIfCreated(reason: "app_switcher")
             return chromecastAppSwitcher.start(button: button)
         }
         guard performExternalConfiguredAction(configured) else {

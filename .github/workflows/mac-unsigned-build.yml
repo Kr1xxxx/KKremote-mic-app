@@ -267,6 +267,8 @@ jobs:
               tag_spec = ut.get("UTTypeTagSpecification", {})
               if "public.filename-extension" in tag_spec:
                   tag_spec["public.filename-extension"] = ["misay"]
+              if "public.mime-type" in tag_spec:
+                  tag_spec["public.mime-type"] = "application/x-misay"
           if isinstance(data.get("NSLocalNetworkUsageDescription"), str):
               data["NSLocalNetworkUsageDescription"] = data["NSLocalNetworkUsageDescription"].replace("SayAll", "MIsay")
           with open(path, "wb") as f:
@@ -276,18 +278,32 @@ jobs:
           # Update localized display names, TCC descriptions, Localizable.strings values, and Doubao guide inside MIsay.app bundle
           for lproj in en.lproj zh-Hans.lproj; do
             python3 - "$MISAY_APP/Contents/Resources/$lproj/InfoPlist.strings" << 'PY_INFO_L10N'
-          import sys
+          import re, sys
           p = sys.argv[1]
-          text = open(p, "r", encoding="utf-8").read()
-          text = text.replace("无线麦 SayAll App", "MIsay").replace("无线麦 SayAll", "MIsay").replace("SayAll App", "MIsay").replace("SayAll", "MIsay")
-          open(p, "w", encoding="utf-8").write(text)
+          entry_re = re.compile(r'^(\s*"(?:\\.|[^"\\])*")(\s*=\s*")((?:\\.|[^"\\])*)(";\s*(?:/\*.*?\*/\s*)*(?://[^\r\n]*)?\r?\n?)$')
+          standalone_sayall = re.compile(r'(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])')
+          out_lines = []
+          with open(p, "r", encoding="utf-8") as f:
+              for line in f:
+                  m = entry_re.match(line)
+                  if not m:
+                      out_lines.append(line)
+                      continue
+                  key, eq, val, tail = m.groups()
+                  val = val.replace("无线麦 SayAll App", "MIsay")
+                  val = val.replace("无线麦 SayAll", "MIsay")
+                  val = val.replace("SayAll App", "MIsay")
+                  val = standalone_sayall.sub("MIsay", val)
+                  out_lines.append(f"{key}{eq}{val}{tail}")
+          with open(p, "w", encoding="utf-8") as f:
+              f.writelines(out_lines)
           PY_INFO_L10N
             plutil -lint "$MISAY_APP/Contents/Resources/$lproj/InfoPlist.strings" >/dev/null
 
             python3 - "$MISAY_APP/Contents/Resources/$lproj/Localizable.strings" << 'PY_L10N'
           import re, sys
           p = sys.argv[1]
-          entry_re = re.compile(r'^("(?:\\.|[^"\\])*")(\s*=\s*")((?:\\.|[^"\\])*)(";\s*)$')
+          entry_re = re.compile(r'^(\s*"(?:\\.|[^"\\])*")(\s*=\s*")((?:\\.|[^"\\])*)(";\s*(?:/\*.*?\*/\s*)*(?://[^\r\n]*)?\r?\n?)$')
           standalone_sayall = re.compile(r'(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])')
           dot_sayall = re.compile(r'(?<![A-Za-z0-9_])\.sayall(?![A-Za-z0-9_])')
           out_lines = []
@@ -298,7 +314,7 @@ jobs:
                       out_lines.append(line)
                       continue
                   key, eq, val, tail = m.groups()
-                  if key == '"app.name"':
+                  if key.strip() == '"app.name"':
                       val = "MIsay"
                   else:
                       val = val.replace("无线麦 SayAll App", "MIsay")
@@ -357,6 +373,11 @@ jobs:
             "$MISAY_APP/Contents/Resources"/community-help-*.png \
             "$MISAY_APP/Contents/Resources"/*/OnboardingAIAssistantPrompt.txt \
             "$MISAY_APP/Contents/Resources/FirstInstallGuide.md" \
+            "$MISAY_APP/Contents/Resources/README.md" \
+            "$MISAY_APP/Contents/Resources/TECHNICAL.md" \
+            "$MISAY_APP/Contents/Resources/TROUBLESHOOTING.md" \
+            "$MISAY_APP/Contents/Resources/COPYRIGHT.md" \
+            "$MISAY_APP/Contents/Resources/LOGO-LICENSE.md" \
             "$MISAY_APP/Contents/Resources"/*/FirstInstallGuide.md \
             "$MISAY_APP/Contents/Resources"/*/Glossary.md \
             "$MISAY_APP/Contents/Resources"/*/ReleaseHistory.md
@@ -403,27 +424,65 @@ jobs:
           ! grep -Fq "com.hd838a.RemoteMic" "$MISAY_PLIST"
           ! grep -Fq "download.sayall.app" "$MISAY_PLIST"
           test -f "$MISAY_APP/Contents/Resources/Onboarding/weixin-app-shortcuts-light.png"
+          test -f "$MISAY_APP/Contents/Resources/Onboarding/weixin-app-shortcuts-dark.png"
           test -f "$MISAY_APP/Contents/Resources/Onboarding/feishu-settings-remove-shortcuts-light.png"
+          test -f "$MISAY_APP/Contents/Resources/Onboarding/feishu-settings-remove-shortcuts-dark.png"
           test ! -e "$MISAY_APP/Contents/Resources/Onboarding/weixin-input-menu-light.png"
           test ! -e "$MISAY_APP/Contents/Resources/Onboarding/vokie-step-1-light.png"
+          ! grep -Fq "application/x-sayall" "$MISAY_PLIST"
           ! otool -L "$MISAY_APP/Contents/MacOS/MIsay" | grep -iq "Charts"
           for lproj in en.lproj zh-Hans.lproj; do
+            plutil -lint "$MISAY_APP/Contents/Resources/$lproj/InfoPlist.strings" >/dev/null
             plutil -lint "$MISAY_APP/Contents/Resources/$lproj/Localizable.strings" >/dev/null
-            python3 - "$MISAY_APP/Contents/Resources/$lproj/Localizable.strings" "$MISAY_APP/Contents/Resources/$lproj/DoubaoInputMethodCompatibility.md" << 'PY_BRAND_VERIFY'
+            python3 - "$MISAY_APP/Contents/Resources/$lproj/InfoPlist.strings" "$MISAY_APP/Contents/Resources/$lproj/Localizable.strings" "$MISAY_APP/Contents/Resources/$lproj/DoubaoInputMethodCompatibility.md" << 'PY_BRAND_VERIFY'
           import re, sys
-          entry_re = re.compile(r'^("(?:\\.|[^"\\])*")\s*=\s*"((?:\\.|[^"\\])*)";\s*$')
+          entry_re = re.compile(r'^(\s*"(?:\\.|[^"\\])*")(\s*=\s*")((?:\\.|[^"\\])*)(";\s*(?:/\*.*?\*/\s*)*(?://[^\r\n]*)?\r?\n?)$')
           leak_re = re.compile(r'无线麦\s*SayAll|(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])')
-          strings_path, doc_path = sys.argv[1], sys.argv[2]
+          info_strings_path, strings_path, doc_path = sys.argv[1], sys.argv[2], sys.argv[3]
           leaks = []
-          with open(strings_path, "r", encoding="utf-8") as f:
-              for idx, line in enumerate(f, 1):
-                  m = entry_re.match(line)
-                  if m and leak_re.search(m.group(2)):
-                      leaks.append(f"{strings_path}:{idx}: {m.group(1)}")
+          unparsed = []
+          for spath in (info_strings_path, strings_path):
+              in_block_comment = False
+              with open(spath, "r", encoding="utf-8") as f:
+                  for idx, line in enumerate(f, 1):
+                      check_line = line
+                      if in_block_comment:
+                          end_idx = check_line.find("*/")
+                          if end_idx == -1:
+                              continue
+                          in_block_comment = False
+                          check_line = check_line[end_idx + 2:]
+                      m = entry_re.match(check_line)
+                      if m:
+                          if leak_re.search(m.group(3)):
+                              leaks.append(f"{spath}:{idx}: {m.group(1).strip()}")
+                          continue
+                      stripped = check_line.strip()
+                      if not stripped or stripped.startswith("//"):
+                          continue
+                      if stripped.startswith("/*"):
+                          rest = stripped
+                          while rest.startswith("/*"):
+                              end_idx = rest.find("*/", 2)
+                              if end_idx == -1:
+                                  in_block_comment = True
+                                  rest = ""
+                                  break
+                              rest = rest[end_idx + 2:].strip()
+                          if not rest or rest.startswith("//"):
+                              continue
+                          m2 = entry_re.match(rest)
+                          if m2:
+                              if leak_re.search(m2.group(3)):
+                                  leaks.append(f"{spath}:{idx}: {m2.group(1).strip()}")
+                              continue
+                      unparsed.append(f"{spath}:{idx}: {line.strip()[:120]}")
           with open(doc_path, "r", encoding="utf-8") as f:
               for idx, line in enumerate(f, 1):
                   if leak_re.search(line):
                       leaks.append(f"{doc_path}:{idx}: {line.strip()}")
+          if unparsed:
+              raise SystemExit("Unparsed .strings lines in MIsay brand verification:\n" + "\n".join(unparsed[:20]))
           if leaks:
               raise SystemExit("MIsay brand leak detected:\n" + "\n".join(leaks[:20]))
           PY_BRAND_VERIFY
