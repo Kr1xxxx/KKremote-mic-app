@@ -15,7 +15,40 @@ struct RemoteControlPopoverActions {
     let openLogFolder: () -> Void
     let selectLanguage: (AppLanguage) -> Void
     let toggleDockIcon: () -> Void
+    let checkForUpdates: () -> Void
     let quit: () -> Void
+
+    init(
+        reconnect: @escaping () -> Void,
+        openFullSettings: @escaping () -> Void,
+        openMappingSettings: @escaping () -> Void,
+        openPermissionsSettings: @escaping () -> Void,
+        openDoubaoSetup: @escaping () -> Void,
+        refreshAudioDevices: @escaping () -> Void,
+        sendTestTone: @escaping () -> Void,
+        toggleMacMicrophone: @escaping () -> Void,
+        openOnboarding: @escaping () -> Void,
+        openLogFolder: @escaping () -> Void,
+        selectLanguage: @escaping (AppLanguage) -> Void,
+        toggleDockIcon: @escaping () -> Void,
+        checkForUpdates: @escaping () -> Void = {},
+        quit: @escaping () -> Void
+    ) {
+        self.reconnect = reconnect
+        self.openFullSettings = openFullSettings
+        self.openMappingSettings = openMappingSettings
+        self.openPermissionsSettings = openPermissionsSettings
+        self.openDoubaoSetup = openDoubaoSetup
+        self.refreshAudioDevices = refreshAudioDevices
+        self.sendTestTone = sendTestTone
+        self.toggleMacMicrophone = toggleMacMicrophone
+        self.openOnboarding = openOnboarding
+        self.openLogFolder = openLogFolder
+        self.selectLanguage = selectLanguage
+        self.toggleDockIcon = toggleDockIcon
+        self.checkForUpdates = checkForUpdates
+        self.quit = quit
+    }
 }
 
 private final class PopoverFloatingPanel: NSPanel {

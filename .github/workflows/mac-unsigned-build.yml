@@ -24,9 +24,16 @@ on:
         required: false
         default: true
         type: boolean
+      publish_github_release:
+        description: Publish unsigned MIsay assets to GitHub Releases for in-app update checks
+        required: false
+        default: false
+        type: boolean
   push:
     branches:
       - 'feat/**'
+    tags:
+      - 'misay-v*'
 
 concurrency:
   group: mac-unsigned-build-${{ github.ref }}-${{ inputs.release_variant || 'apple-silicon' }}
@@ -196,8 +203,12 @@ jobs:
           plutil -replace CFBundleIdentifier -string "com.misay.app" "$MISAY_PLIST"
           plutil -replace CFBundleDisplayName -string "MIsay" "$MISAY_PLIST"
           plutil -replace CFBundleName -string "MIsay" "$MISAY_PLIST"
+          plutil -replace SUEnableAutomaticChecks -bool false "$MISAY_PLIST"
+          plutil -remove SUFeedURL "$MISAY_PLIST" 2>/dev/null || true
           plutil -remove MIsayBrandMode "$MISAY_PLIST" 2>/dev/null || true
           plutil -insert MIsayBrandMode -string "misay" "$MISAY_PLIST"
+          plutil -remove MIsayGitHubReleasesRepo "$MISAY_PLIST" 2>/dev/null || true
+          plutil -insert MIsayGitHubReleasesRepo -string "$GITHUB_REPOSITORY" "$MISAY_PLIST"
           python3 - "$MISAY_PLIST" << 'PY_PLIST'
           import plistlib, sys
           path = sys.argv[1]
@@ -287,8 +298,10 @@ jobs:
           test "$(plutil -extract CFBundleDisplayName raw -o - "$MISAY_PLIST")" = "MIsay"
           test "$(plutil -extract CFBundleExecutable raw -o - "$MISAY_PLIST")" = "MIsay"
           test "$(plutil -extract MIsayBrandMode raw -o - "$MISAY_PLIST")" = "misay"
+          test "$(plutil -extract MIsayGitHubReleasesRepo raw -o - "$MISAY_PLIST")" = "$GITHUB_REPOSITORY"
           test "$(plutil -extract SayAllBuildChannel raw -o - "$MISAY_PLIST")" = "public"
           ! grep -Fq "com.hd838a.RemoteMic" "$MISAY_PLIST"
+          ! grep -Fq "download.sayall.app" "$MISAY_PLIST"
           print "MISAY APP VERIFY PASS"
 
       - name: Build and verify independent MIsayV2ch USB virtual mic driver
@@ -590,3 +603,41 @@ jobs:
             ${{ env.ARTIFACT_DIR }}/SHA256SUMS.txt
           retention-days: 30
           if-no-files-found: error
+
+  publish_misay_release:
+    name: Publish MIsay GitHub Release
+    needs: build_unsigned_macos
+    if: ${{ inputs.publish_github_release == true || startsWith(github.ref, 'refs/tags/misay-v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Download built MIsay artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: misay-macos-unsigned-${{ inputs.release_variant || 'apple-silicon' }}-${{ github.sha }}
+          path: release-assets
+
+      - name: Create or update MIsay GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/misay-v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          else
+            VERSION="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist","rb"))["CFBundleShortVersionString"])')"
+            BUILD="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist","rb"))["CFBundleVersion"])')"
+            TAG_NAME="misay-v${VERSION}-${BUILD}"
+          fi
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --clobber
+          else
+            gh release create "$TAG_NAME" release-assets/* \
+              --title "MIsay ${TAG_NAME}" \
+              --notes "Unsigned standalone MIsay macOS build (isolated from SayAll). After downloading, run \`xattr -dr com.apple.quarantine .\` before opening the installer." \
+              --target "$GITHUB_SHA"
+          fi

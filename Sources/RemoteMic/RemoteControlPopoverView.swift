@@ -894,6 +894,10 @@ struct RemoteControlPopoverView: View {
                         }
                     }
 
+                    Button(localization.text("menu.check_for_updates")) {
+                        actions.checkForUpdates()
+                    }
+
                     Button(localization.text("menu.show_logs")) {
                         actions.openLogFolder()
                     }

@@ -109,4 +109,132 @@ struct MIsayBrandIsolationTests {
         #expect(misayPatch.contains("8f4c2b1e-7d39-4a62-9e51-3b8d1c7f4a90"))
         #expect(!sayAllPatch.contains("8f4c2b1e-7d39-4a62-9e51-3b8d1c7f4a90"))
     }
+
+    @Test func misayReleaseVersionParsingAndComparisonWork() {
+        let v1 = MIsaySemanticVersion.parse("misay-v2.0.15-491")
+        let v2 = MIsaySemanticVersion.parse("misay-v2.0.15-492")
+        let v3 = MIsaySemanticVersion.parse("v2.0.16")
+        let current = MIsaySemanticVersion.parse("2.0.15", fallbackBuild: 491)
+
+        #expect(v1 == current)
+        #expect(v2 != nil && current != nil && v2! > current!)
+        #expect(v3 != nil && v2 != nil && v3! > v2!)
+        #expect(MIsaySemanticVersion.parse("not-a-version") == nil)
+    }
+
+    @Test func misayReleasePolicySelectsArchitectureAssetAndRejectsUnsafeURLs() throws {
+        let armDmg = URL(string: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/misay-v2.0.16/MIsay-2.0.16-500-unsigned.dmg")!
+        let intelDmg = URL(string: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/misay-v2.0.16/MIsay-2.0.16-500-intel-unsigned.dmg")!
+        let htmlURL = URL(string: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/tag/misay-v2.0.16")!
+
+        let release = MIsayGitHubRelease(
+            tagName: "misay-v2.0.16-500",
+            name: "MIsay 2.0.16",
+            body: "Improved voice latency",
+            htmlURL: htmlURL,
+            draft: false,
+            prerelease: false,
+            assets: [
+                MIsayReleaseAsset(name: "MIsay-2.0.16-500-intel-unsigned.dmg", browserDownloadURL: intelDmg, size: 100),
+                MIsayReleaseAsset(name: "MIsay-2.0.16-500-unsigned.dmg", browserDownloadURL: armDmg, size: 100),
+            ]
+        )
+
+        let armOutcome = MIsayReleaseUpdatePolicy.evaluate(
+            releases: [release],
+            currentShortVersion: "2.0.15",
+            currentBuildVersion: "491",
+            architecture: "arm64"
+        )
+        guard case let .updateAvailable(armUpdate) = armOutcome else {
+            Issue.record("Expected arm64 updateAvailable")
+            return
+        }
+        #expect(armUpdate.downloadURL == armDmg)
+        #expect(armUpdate.displayVersion == "2.0.16")
+
+        let intelOutcome = MIsayReleaseUpdatePolicy.evaluate(
+            releases: [release],
+            currentShortVersion: "2.0.15",
+            currentBuildVersion: "491",
+            architecture: "x86_64"
+        )
+        guard case let .updateAvailable(intelUpdate) = intelOutcome else {
+            Issue.record("Expected x86_64 updateAvailable")
+            return
+        }
+        #expect(intelUpdate.downloadURL == intelDmg)
+
+        let upToDate = MIsayReleaseUpdatePolicy.evaluate(
+            releases: [release],
+            currentShortVersion: "2.0.16",
+            currentBuildVersion: "500",
+            architecture: "arm64"
+        )
+        #expect(upToDate == .upToDate(currentVersion: "2.0.16 (500)"))
+
+        #expect(MIsayReleaseUpdatePolicy.isAllowedExternalURL(armDmg))
+        #expect(!MIsayReleaseUpdatePolicy.isAllowedExternalURL(URL(string: "http://github.com/Kr1xxxx/KKremote-mic-app")!))
+        #expect(!MIsayReleaseUpdatePolicy.isAllowedExternalURL(URL(string: "https://evil.example.com/MIsay.dmg")!))
+        #expect(!MIsayReleaseUpdatePolicy.isAllowedExternalURL(URL(string: "file:///Applications/MIsay.app")!))
+    }
+
+    @Test @MainActor func misayUpdateCheckerEvaluatesMockedGitHubReleasesAndUpdatesStore() async throws {
+        let suiteName = "MIsayUpdateCheckerTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        let localization = LocalizationStore(settings: settings)
+        let updateStore = UpdateInformationStore(userDefaults: defaults)
+
+        let json = """
+        [
+          {
+            "tag_name": "misay-v2.0.16-501",
+            "name": "MIsay 2.0.16",
+            "body": "Bug fixes",
+            "html_url": "https://github.com/Kr1xxxx/KKremote-mic-app/releases/tag/misay-v2.0.16-501",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+              {
+                "name": "MIsay-2.0.16-501-unsigned.dmg",
+                "browser_download_url": "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/misay-v2.0.16-501/MIsay-2.0.16-501-unsigned.dmg",
+                "size": 12345
+              }
+            ]
+          }
+        ]
+        """
+        defaults.set("misay-v2.0.16-501", forKey: MIsayReleaseUpdatePolicy.skippedTagDefaultsKey)
+
+        let checker = MIsayReleaseUpdateChecker(
+            localization: localization,
+            updateInformation: updateStore,
+            userDefaults: defaults,
+            repository: "Kr1xxxx/KKremote-mic-app",
+            currentShortVersion: "2.0.15",
+            currentBuildVersion: "491",
+            fetcher: { request in
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                return (Data(json.utf8), response)
+            },
+            openURL: { _ in }
+        )
+
+        // Skipped tag prevents modal alert during silent startup check while still populating UpdateInformationStore.
+        let outcome = await checker.performCheck(userInitiated: false)
+        guard case let .updateAvailable(update) = outcome else {
+            Issue.record("Expected updateAvailable from mocked GitHub Releases API")
+            return
+        }
+        #expect(update.tagName == "misay-v2.0.16-501")
+        #expect(updateStore.hasUnseenUpdate)
+    }
 }

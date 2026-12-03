@@ -308,6 +308,11 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         userDriverDelegate: self
     )
 
+    private lazy var misayUpdateChecker = MIsayReleaseUpdateChecker(
+        localization: localization,
+        updateInformation: updateInformation
+    )
+
     private var isPublicBuild: Bool {
         let channel = (Bundle.main.object(forInfoDictionaryKey: "SayAllBuildChannel") as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -316,7 +321,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private var shouldEnableAutomaticUpdateChecks: Bool {
-        !isPublicBuild
+        !isPublicBuild && !AppBrandIdentity.current.isMIsay
     }
 
     private let connectionItem = NSMenuItem()
@@ -445,6 +450,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         popoverController?.tearDown(reason: "terminate")
         popoverController = nil
         RecordingLimitHUDController.shared.hide(reason: "terminate")
+        if AppBrandIdentity.current.isMIsay {
+            misayUpdateChecker.cancelAll()
+        }
         FnKeyDiagnostics.logSnapshot(
             source: "terminate_end",
             voiceKeyMode: model.settings.voiceKeyMode.rawValue,
@@ -814,6 +822,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             toggleDockIcon: { [weak self] in
                 guard let self else { return }
                 self.setDockIconVisible(!self.model.settings.showDockIcon)
+            },
+            checkForUpdates: { [weak self] in
+                self?.checkForUpdates()
             },
             quit: { [weak self] in
                 self?.quit()
@@ -1222,6 +1233,10 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func configureUpdater() {
+        if AppBrandIdentity.current.isMIsay {
+            misayUpdateChecker.scheduleStartupSilentCheck()
+            return
+        }
         guard shouldEnableAutomaticUpdateChecks else {
             AppLogger.shared.write(
                 "UPDATE CHECK phase=skipped result=disabled reason=public_build_channel"
@@ -1571,10 +1586,19 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     @objc private func checkForUpdates() {
+        if AppBrandIdentity.current.isMIsay {
+            popoverController?.closePopoverIfShown(reason: "check_for_updates")
+            misayUpdateChecker.checkNow(userInitiated: true)
+            return
+        }
         performUpdateCheck(.userInitiated)
     }
 
     private func refreshUpdateInformation() {
+        if AppBrandIdentity.current.isMIsay {
+            misayUpdateChecker.checkNow(userInitiated: false)
+            return
+        }
         guard shouldEnableAutomaticUpdateChecks else { return }
         performUpdateCheck(.information)
     }
