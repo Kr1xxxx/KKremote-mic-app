@@ -8589,7 +8589,7 @@ struct SettingsView: View {
                 AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=submitted result=awaiting_review")
                 return
             } else {
-                if source != "settings_panel" {
+                if source != "settings_panel" && source != "settings_drop" {
                     let alert = NSAlert()
                     alert.messageText = localization.text("configuration.import.restore_title")
                     alert.informativeText = localization.text("configuration.import.restore_detail")
