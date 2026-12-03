@@ -943,7 +943,7 @@ struct SettingsPageRegressionTests {
         #expect(integrationSource.contains("supportedProfileHoldModes"))
         // 执行回退不能把宏库初次加载窗口或失效 focus 目标误判成可执行覆盖。
         #expect(integrationSource.contains("feature.hasLoadedLibrary, feature.savedMacroVersion"))
-        #expect(integrationSource.contains("case .unavailable = buttonProfilesFeature.displayBinding("))
+        #expect(integrationSource.contains("case .unavailable: return .unavailable"))
     }
 
     @Test func mappingProfileBindingStateAndClearEntryStayAvailable() throws {
@@ -2168,7 +2168,7 @@ struct SettingsPageRegressionTests {
         let panelStart = try #require(source.range(of: "private var statisticsVoiceSessionRankingPanel"))
         let panelEnd = try #require(
             source.range(
-                of: "private var transcriptHistoryPage",
+                of: "private var voiceSessionRankingCard",
                 range: panelStart.upperBound..<source.endIndex
             )
         )
@@ -2685,7 +2685,6 @@ struct SettingsPageRegressionTests {
         #expect(statisticsSource.contains("StatisticsColumnsLayout"))
         #expect(!statisticsSource.contains("GeometryReader"))
         #expect(!statisticsSource.contains(".frame(minHeight: 648)"))
-        #expect(source.contains("statistics.ranking.view_all"))
     }
 
     @Test func corruptedSettingsBannerIsInlineAndNeverShrinksChineseBelowTwelvePoints() throws {

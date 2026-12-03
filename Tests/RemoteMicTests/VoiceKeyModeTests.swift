@@ -348,7 +348,7 @@ struct VoiceKeyModeTests {
             contentsOf: root.appendingPathComponent("Sources/RemoteMic/BridgeAppModel.swift"),
             encoding: .utf8
         )
-        let applyStart = try #require(source.range(of: "func applyHIDSettings("))
+        let applyStart = try #require(source.range(of: "private func syncPreferredInputSourceMonitor("))
         let applyEnd = try #require(source.range(
             of: "private func startHIDMonitors",
             range: applyStart.upperBound..<source.endIndex
