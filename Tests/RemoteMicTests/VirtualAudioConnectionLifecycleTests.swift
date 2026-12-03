@@ -1381,4 +1381,108 @@ struct VirtualAudioConnectionLifecycleTests {
             lastRememberedUID: "old-usb"
         ) == .clearManagedTransition)
     }
+
+    @Test func healthyBoundOutputIgnoresUnrelatedHardwareChanges() {
+        #expect(VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange(
+            reason: "hardware_change",
+            selectedDeviceAvailable: true,
+            boundToSelectedDevice: true,
+            configurationHealthy: true
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange(
+            reason: "hardware_change",
+            selectedDeviceAvailable: false,
+            boundToSelectedDevice: true,
+            configurationHealthy: true
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange(
+            reason: "hardware_change",
+            selectedDeviceAvailable: true,
+            boundToSelectedDevice: false,
+            configurationHealthy: true
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange(
+            reason: "hardware_change",
+            selectedDeviceAvailable: true,
+            boundToSelectedDevice: true,
+            configurationHealthy: false
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange(
+            reason: "engine_configuration_change",
+            selectedDeviceAvailable: true,
+            boundToSelectedDevice: true,
+            configurationHealthy: true
+        ))
+    }
+
+    @Test func activeVoiceUsesShortDebounceForEngineConfigurationChanges() {
+        #expect(VirtualAudioRecoveryPolicy.debounceDelay(
+            reason: "engine_configuration_change",
+            hasActiveAudioSource: true,
+            pendingVoiceBufferCount: 0
+        ) == 0.15)
+        #expect(VirtualAudioRecoveryPolicy.debounceDelay(
+            reason: "engine_configuration_change",
+            hasActiveAudioSource: false,
+            pendingVoiceBufferCount: 2
+        ) == 0.15)
+        #expect(VirtualAudioRecoveryPolicy.debounceDelay(
+            reason: "engine_configuration_change",
+            hasActiveAudioSource: false,
+            pendingVoiceBufferCount: 0
+        ) == 1.0)
+        #expect(VirtualAudioRecoveryPolicy.debounceDelay(
+            reason: "hardware_change",
+            hasActiveAudioSource: true,
+            pendingVoiceBufferCount: 2
+        ) == 1.0)
+    }
+
+    @Test func connectedNonXiaomiVoiceSourceKeepsAudioWarmUntilIdleOrSuspend() {
+        #expect(VirtualAudioConnectionLifecyclePolicy.shouldBeActive(
+            readyBluetoothBridgeCount: 0,
+            bluetoothVoiceActive: false,
+            mobileVoiceActive: false,
+            testToneActive: false,
+            systemSuspended: false,
+            idleBridgeReleaseDue: false,
+            hasConnectedVoiceSource: true
+        ))
+        #expect(!VirtualAudioConnectionLifecyclePolicy.shouldBeActive(
+            readyBluetoothBridgeCount: 0,
+            bluetoothVoiceActive: false,
+            mobileVoiceActive: false,
+            testToneActive: false,
+            systemSuspended: false,
+            idleBridgeReleaseDue: true,
+            hasConnectedVoiceSource: true
+        ))
+        #expect(!VirtualAudioConnectionLifecyclePolicy.shouldBeActive(
+            readyBluetoothBridgeCount: 0,
+            bluetoothVoiceActive: false,
+            mobileVoiceActive: false,
+            testToneActive: false,
+            systemSuspended: true,
+            idleBridgeReleaseDue: false,
+            hasConnectedVoiceSource: true
+        ))
+    }
+
+    @Test func audioContinuityGuardsAreWiredInProductionCode() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let outputSource = try String(contentsOf: root.appendingPathComponent(
+            "Sources/RemoteMic/AudioOutput.swift"
+        ), encoding: .utf8)
+        let modelSource = try String(contentsOf: root.appendingPathComponent(
+            "Sources/RemoteMic/BridgeAppModel.swift"
+        ), encoding: .utf8)
+
+        #expect(outputSource.contains("accountForUnplayableScheduledBuffer("))
+        #expect(modelSource.contains("VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange("))
+        #expect(modelSource.contains("VirtualAudioRecoveryPolicy.debounceDelay("))
+        #expect(modelSource.contains("pendingAudioConfigurationCompletions"))
+        #expect(modelSource.contains("source: \"voice_fn_tap\",\n                operationID: operationID,\n                maximumDelay: nil"))
+        #expect(modelSource.contains("chromecastVoiceActive || chromecastVoiceStopping || pendingChromecastVoiceStart"))
+    }
 }

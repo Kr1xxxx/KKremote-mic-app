@@ -377,7 +377,12 @@ final class AppleRemoteAudioClient {
                     case .status:
                         if let status = String(data: frame.payload, encoding: .utf8) {
                             if status == "stopped" {
-                                self.isCapturing = false
+                                let captureIsActive = self.packetQueue.sync {
+                                    self.captureGenerationGate.phase == .active
+                                }
+                                if !captureIsActive {
+                                    self.isCapturing = false
+                                }
                                 self.packetQueue.async {
                                     guard self.captureStopping else { return }
                                     self.captureStopAcknowledgedAt = .now()
@@ -588,7 +593,14 @@ final class AppleRemoteAudioClient {
                 "pending_main_delivery_samples=\(pendingMainDeliverySamples)"
         )
         DispatchQueue.main.async { [weak self] in
-            self?.isCapturing = false
+            if let self {
+                let captureIsActive = self.packetQueue.sync {
+                    self.captureGenerationGate.phase == .active
+                }
+                if !captureIsActive {
+                    self.isCapturing = false
+                }
+            }
             completions.forEach { $0() }
         }
     }
