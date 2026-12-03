@@ -28,8 +28,10 @@ concurrency:
 jobs:
   build_and_publish:
     name: Build ad-hoc SayAll + Sparkle EdDSA appcast
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
