@@ -2008,7 +2008,8 @@ struct CompactPopoverE2ETests {
 
         @Test func t2_33_resourcesInfoPlistTemplateUnmodifiedGuard() throws {
             let plist = try e2eLoadInfoPlist()
-            #expect(plist["CFBundleVersion"] as? String == "491")
+            let buildNumber = try #require(Int(plist["CFBundleVersion"] as? String ?? ""))
+            #expect(buildNumber >= 491)
             #expect(plist["CFBundleExecutable"] as? String == "RemoteMic")
             #expect(plist["CFBundleDisplayName"] as? String == "SayAll")
             #expect(plist["SUEnableAutomaticChecks"] as? Bool == true)

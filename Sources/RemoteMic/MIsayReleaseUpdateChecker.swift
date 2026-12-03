@@ -154,6 +154,16 @@ enum MIsayReleaseUpdatePolicy {
         #endif
     }
 
+    static func isMIsayRelease(_ release: MIsayGitHubRelease) -> Bool {
+        if release.tagName.lowercased().hasPrefix("misay-") {
+            return true
+        }
+        return release.assets.contains { asset in
+            let lower = asset.name.lowercased()
+            return lower.contains("misay") && (lower.hasSuffix(".dmg") || lower.hasSuffix(".zip"))
+        }
+    }
+
     static func selectPreferredDownloadURL(
         from release: MIsayGitHubRelease,
         architecture: String = currentArchitecture
@@ -161,6 +171,7 @@ enum MIsayReleaseUpdatePolicy {
         let wantsIntel = architecture == "x86_64"
         let eligibleAssets = release.assets.filter { asset in
             let lower = asset.name.lowercased()
+            guard lower.contains("misay") else { return false }
             let isArchMatch: Bool
             if wantsIntel {
                 isArchMatch = lower.contains("intel") || lower.contains("x86_64")
@@ -188,7 +199,7 @@ enum MIsayReleaseUpdatePolicy {
         repository: String = defaultRepository,
         architecture: String = currentArchitecture
     ) -> MIsayUpdateCheckOutcome {
-        let published = releases.filter { !$0.draft }
+        let published = releases.filter { !$0.draft && isMIsayRelease($0) }
         guard !published.isEmpty else {
             return .noPublishedRelease(releasesPageURL: releasesPageURL(repository: repository))
         }

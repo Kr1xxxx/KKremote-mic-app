@@ -42,15 +42,22 @@ struct UpdateFeedSelection {
               components.password == nil,
               components.query == nil,
               components.fragment == nil,
-              let url = components.url,
-              ["appcast.xml", "appcast-intel.xml"].contains(url.lastPathComponent)
+              let url = components.url
         else { return nil }
-        if components.host == "download.sayall.app",
-           components.path == "/mac/channels/stable/\(url.lastPathComponent)" {
-            return url
+        let asset = url.lastPathComponent
+        if ["appcast.xml", "appcast-intel.xml"].contains(asset) {
+            if components.host == "download.sayall.app",
+               components.path == "/mac/channels/stable/\(asset)" {
+                return url
+            }
+            if components.host == "github.com",
+               components.path == "/Kr1xxxx/KKremote-mic-app/releases/latest/download/\(asset)" {
+                return url
+            }
         }
-        if components.host == "github.com",
-           components.path == "/Kr1xxxx/KKremote-mic-app/releases/latest/download/\(url.lastPathComponent)" {
+        if ["misay-appcast.xml", "misay-appcast-intel.xml"].contains(asset),
+           components.host == "github.com",
+           components.path == "/Kr1xxxx/KKremote-mic-app/releases/download/misay-latest/\(asset)" {
             return url
         }
         return nil
@@ -329,8 +336,25 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         return channel != "release"
     }
 
+    private var hasConfiguredSelfHostedSparkle: Bool {
+        guard let feedURL = updateFeedSelection.validatedStableFeedURL,
+              feedURL.host == "github.com",
+              let publicKey = (Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String)?
+                  .trimmingCharacters(in: .whitespacesAndNewlines),
+              !publicKey.isEmpty
+        else { return false }
+        return true
+    }
+
+    private var usesLegacyMIsayUpdateChecker: Bool {
+        AppBrandIdentity.current.isMIsay && !hasConfiguredSelfHostedSparkle
+    }
+
     private var shouldEnableAutomaticUpdateChecks: Bool {
-        !isPublicBuild && !AppBrandIdentity.current.isMIsay
+        if hasConfiguredSelfHostedSparkle {
+            return true
+        }
+        return !isPublicBuild && !AppBrandIdentity.current.isMIsay
     }
 
     private let connectionItem = NSMenuItem()
@@ -459,7 +483,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         popoverController?.tearDown(reason: "terminate")
         popoverController = nil
         RecordingLimitHUDController.shared.hide(reason: "terminate")
-        if AppBrandIdentity.current.isMIsay {
+        if usesLegacyMIsayUpdateChecker {
             misayUpdateChecker.cancelAll()
         }
         FnKeyDiagnostics.logSnapshot(
@@ -1242,7 +1266,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func configureUpdater() {
-        if AppBrandIdentity.current.isMIsay {
+        if usesLegacyMIsayUpdateChecker {
             misayUpdateChecker.scheduleStartupSilentCheck()
             return
         }
@@ -1261,11 +1285,14 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
 
     private func startUpdaterIfNeeded() {
         guard !updaterStarted else { return }
-        updaterController.updater.automaticallyChecksForUpdates =
-            shouldEnableAutomaticUpdateChecks &&
+        let allowAuto = shouldEnableAutomaticUpdateChecks &&
             UpdateCheckPolicy(
                 checksForPreReleaseUpdates: model.settings.checksForPreReleaseUpdates
             ).allowsBackgroundUpdatePrompts
+        updaterController.updater.automaticallyChecksForUpdates = allowAuto
+        if hasConfiguredSelfHostedSparkle {
+            updaterController.updater.automaticallyDownloadsUpdates = allowAuto
+        }
         updaterController.startUpdater()
         updaterStarted = true
     }
@@ -1595,16 +1622,17 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     @objc private func checkForUpdates() {
-        if AppBrandIdentity.current.isMIsay {
-            popoverController?.closePopoverIfShown(reason: "check_for_updates")
+        popoverController?.closePopoverIfShown(reason: "check_for_updates")
+        if usesLegacyMIsayUpdateChecker {
             misayUpdateChecker.checkNow(userInitiated: true)
             return
         }
+        NSApp.activate(ignoringOtherApps: true)
         performUpdateCheck(.userInitiated)
     }
 
     private func refreshUpdateInformation() {
-        if AppBrandIdentity.current.isMIsay {
+        if usesLegacyMIsayUpdateChecker {
             misayUpdateChecker.checkNow(userInitiated: false)
             return
         }

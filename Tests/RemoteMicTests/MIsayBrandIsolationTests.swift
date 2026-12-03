@@ -260,4 +260,30 @@ struct MIsayBrandIsolationTests {
         #expect(settingsSource.contains("SettingsSidebarButton("))
         #expect(popoverThemeSource.contains("struct PopoverSettingsButtonStyle: ButtonStyle"))
     }
+
+    @Test func misayReleasePolicyIgnoresSayAllReleases() throws {
+        let sayAllZip = URL(string: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/v2.0.16/SayAll-2.0.16-492.zip")!
+        let sayAllRelease = MIsayGitHubRelease(
+            tagName: "v2.0.16",
+            name: "SayAll 2.0.16 (492)",
+            body: "SayAll release",
+            htmlURL: URL(string: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/tag/v2.0.16")!,
+            draft: false,
+            prerelease: false,
+            assets: [
+                MIsayReleaseAsset(name: "SayAll-2.0.16-492.zip", browserDownloadURL: sayAllZip, size: 100),
+            ]
+        )
+
+        let outcome = MIsayReleaseUpdatePolicy.evaluate(
+            releases: [sayAllRelease],
+            currentShortVersion: "2.0.15",
+            currentBuildVersion: "491",
+            architecture: "arm64"
+        )
+        guard case .noPublishedRelease = outcome else {
+            Issue.record("Expected MIsay policy to ignore SayAll-only release, got \(outcome)")
+            return
+        }
+    }
 }

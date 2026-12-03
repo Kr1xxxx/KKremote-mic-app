@@ -173,6 +173,9 @@ jobs:
 
       - name: Build and verify base public app & rebrand isolated MIsay.app
         shell: /bin/zsh -eo pipefail {0}
+        env:
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+          CONFIGURED_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
         run: |
           set -euo pipefail
           ROOT="$PWD"
@@ -181,6 +184,7 @@ jobs:
           SAYALL_PRIVATE_PLATFORM_MODE=public \
           SAYALL_BUILD_CHANNEL=public \
           CODE_SIGN_IDENTITY="-" \
+          REMOTE_MIC_BUILD_SCRATCH_PATH="$ROOT/.build" \
           RELEASE_VARIANT="$RELEASE_VARIANT" \
             ./scripts/build-app.sh
           ./scripts/verify-app.sh "$OUTPUT_DIR/SayAll.app"
@@ -203,8 +207,44 @@ jobs:
           plutil -replace CFBundleIdentifier -string "com.misay.app" "$MISAY_PLIST"
           plutil -replace CFBundleDisplayName -string "MIsay" "$MISAY_PLIST"
           plutil -replace CFBundleName -string "MIsay" "$MISAY_PLIST"
-          plutil -replace SUEnableAutomaticChecks -bool false "$MISAY_PLIST"
-          plutil -remove SUFeedURL "$MISAY_PLIST" 2>/dev/null || true
+          if [[ -n "${SPARKLE_PRIVATE_ED_KEY:-}" ]]; then
+            MISAY_SPARKLE_PUBLIC_ED_KEY="$(printf '%s' "$SPARKLE_PRIVATE_ED_KEY" | swift -e '
+              import CryptoKit
+              import Foundation
+              let raw = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+              guard let seed = Data(base64Encoded: raw), seed.count == 32 else {
+                fputs("SPARKLE_PRIVATE_ED_KEY must be a base64-encoded 32-byte Ed25519 seed\n", stderr)
+                exit(1)
+              }
+              let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+              print(key.publicKey.rawRepresentation.base64EncodedString())
+            ')"
+            if [[ -n "${CONFIGURED_PUBLIC_ED_KEY:-}" && "$CONFIGURED_PUBLIC_ED_KEY" != "$MISAY_SPARKLE_PUBLIC_ED_KEY" ]]; then
+              echo "SPARKLE_PUBLIC_ED_KEY does not match SPARKLE_PRIVATE_ED_KEY" >&2
+              exit 1
+            fi
+            if [[ "$RELEASE_VARIANT" == "intel" ]]; then
+              MISAY_FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/misay-latest/misay-appcast-intel.xml"
+            else
+              MISAY_FEED_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/misay-latest/misay-appcast.xml"
+            fi
+            for key in SUEnableAutomaticChecks SUAllowsAutomaticUpdates SUAutomaticallyUpdate SUFeedURL SUPublicEDKey; do
+              plutil -remove "$key" "$MISAY_PLIST" 2>/dev/null || true
+            done
+            plutil -insert SUEnableAutomaticChecks -bool true "$MISAY_PLIST"
+            plutil -insert SUAllowsAutomaticUpdates -bool true "$MISAY_PLIST"
+            plutil -insert SUAutomaticallyUpdate -bool true "$MISAY_PLIST"
+            plutil -insert SUFeedURL -string "$MISAY_FEED_URL" "$MISAY_PLIST"
+            plutil -insert SUPublicEDKey -string "$MISAY_SPARKLE_PUBLIC_ED_KEY" "$MISAY_PLIST"
+          else
+            for key in SUEnableAutomaticChecks SUAllowsAutomaticUpdates SUAutomaticallyUpdate SUFeedURL; do
+              plutil -remove "$key" "$MISAY_PLIST" 2>/dev/null || true
+            done
+            plutil -insert SUEnableAutomaticChecks -bool false "$MISAY_PLIST"
+            plutil -insert SUAllowsAutomaticUpdates -bool false "$MISAY_PLIST"
+            plutil -insert SUAutomaticallyUpdate -bool false "$MISAY_PLIST"
+          fi
           plutil -remove MIsayBrandMode "$MISAY_PLIST" 2>/dev/null || true
           plutil -insert MIsayBrandMode -string "misay" "$MISAY_PLIST"
           plutil -remove MIsayGitHubReleasesRepo "$MISAY_PLIST" 2>/dev/null || true
@@ -356,6 +396,8 @@ jobs:
 
       - name: Package isolated unsigned MIsay PKG, DMG, ZIP, and checksums
         shell: /bin/zsh -eo pipefail {0}
+        env:
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
         run: |
           set -euo pipefail
           ROOT="$PWD"
@@ -540,12 +582,34 @@ jobs:
             shasum -a 256 "$DMG_BASENAME" > "$DMG_BASENAME.sha256"
           )
 
-          # 7. Build ZIP & checksums
+          # 7. Build Sparkle 2 in-place update ZIP, manual archive ZIP, EdDSA appcast & checksums
           ARTIFACT_DIR="$RUNNER_TEMP/unsigned-artifacts"
           ZIP_STAGE_ROOT="$RUNNER_TEMP/unsigned-zip-stage"
           ZIP_PAYLOAD_DIR="$ZIP_STAGE_ROOT/MIsay-macOS-unsigned"
           rm -rf "$ARTIFACT_DIR" "$ZIP_STAGE_ROOT"
           mkdir -p "$ARTIFACT_DIR" "$ZIP_PAYLOAD_DIR"
+
+          if [[ "$RELEASE_VARIANT" == "intel" ]]; then
+            SPARKLE_ZIP_NAME="MIsay-${VERSION}-${BUILD}-Intel.zip"
+            APPCAST_NAME="misay-appcast-intel.xml"
+            APPCAST_MIN_OS="13.0"
+            APPCAST_TITLE_SUFFIX=" (Intel)"
+          else
+            SPARKLE_ZIP_NAME="MIsay-${VERSION}-${BUILD}.zip"
+            APPCAST_NAME="misay-appcast.xml"
+            APPCAST_MIN_OS="14.0"
+            APPCAST_TITLE_SUFFIX=""
+          fi
+
+          if [[ "$GITHUB_REF" == refs/tags/misay-v* ]]; then
+            MISAY_RELEASE_TAG="${GITHUB_REF#refs/tags/}"
+          else
+            MISAY_RELEASE_TAG="misay-v${VERSION}-${BUILD}"
+          fi
+
+          # Direct-replace Sparkle archive with MIsay.app at the zip root
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$OUTPUT_DIR/MIsay.app" "$ARTIFACT_DIR/$SPARKLE_ZIP_NAME"
 
           ditto "$OUTPUT_DIR/MIsay.app" "$ZIP_PAYLOAD_DIR/MIsay.app"
           ditto "$OUTPUT_DIR/$INSTALL_PKG_NAME" "$ZIP_PAYLOAD_DIR/$INSTALL_PKG_NAME"
@@ -559,9 +623,86 @@ jobs:
           cp -f "$OUTPUT_DIR/$DMG_BASENAME" "$ARTIFACT_DIR/$DMG_BASENAME"
           cp -f "$OUTPUT_DIR/$DMG_BASENAME.sha256" "$ARTIFACT_DIR/$DMG_BASENAME.sha256"
 
+          if [[ -n "${SPARKLE_PRIVATE_ED_KEY:-}" ]]; then
+            SIGN_UPDATE="$(find "$ROOT/.build/artifacts" -name sign_update -type f -perm -u+x | head -n 1)"
+            if [[ -z "$SIGN_UPDATE" || ! -x "$SIGN_UPDATE" ]]; then
+              echo "Could not locate Sparkle sign_update binary under $ROOT/.build/artifacts" >&2
+              exit 1
+            fi
+            KEY_FILE="$(mktemp "$RUNNER_TEMP/misay-sparkle-ed-key.XXXXXX")"
+            trap 'rm -f "$KEY_FILE"' EXIT
+            chmod 600 "$KEY_FILE"
+            printf '%s\n' "$SPARKLE_PRIVATE_ED_KEY" > "$KEY_FILE"
+
+            SIGN_OUT="$("$SIGN_UPDATE" --ed-key-file "$KEY_FILE" "$ARTIFACT_DIR/$SPARKLE_ZIP_NAME")"
+            ED_SIG="$(python3 -c '
+          import re, sys
+          m = re.search(r"sparkle:edSignature=\"([A-Za-z0-9+/=]+)\"", sys.argv[1])
+          assert m and re.fullmatch(r"[A-Za-z0-9+/]{86}==", m.group(1)), f"unexpected sign_update output: {sys.argv[1]}"
+          print(m.group(1))
+          ' "$SIGN_OUT")"
+            "$SIGN_UPDATE" --ed-key-file "$KEY_FILE" --verify "$ARTIFACT_DIR/$SPARKLE_ZIP_NAME" "$ED_SIG" >/dev/null
+            rm -f "$KEY_FILE"
+
+            python3 - "$VERSION" "$BUILD" "$MISAY_RELEASE_TAG" "$GITHUB_REPOSITORY" "$ARTIFACT_DIR/$SPARKLE_ZIP_NAME" "$ED_SIG" "$ARTIFACT_DIR/$APPCAST_NAME" "$APPCAST_MIN_OS" "$APPCAST_TITLE_SUFFIX" << 'PY_APPCAST'
+          import datetime, email.utils, pathlib, re, sys
+          from xml.sax.saxutils import escape
+
+          version, build, tag, repo, zip_path, sig, out_path, min_os, title_suffix = sys.argv[1:10]
+          archive = pathlib.Path(zip_path)
+          length = archive.stat().st_size
+          pub_date = email.utils.format_datetime(datetime.datetime.now(datetime.timezone.utc))
+          url = f"https://github.com/{repo}/releases/download/{tag}/{archive.name}"
+
+          notes_path = pathlib.Path("Resources/zh-Hans.lproj/ReleaseHistory.md")
+          captured = []
+          if notes_path.is_file():
+              collecting = False
+              header_re = re.compile(rf"^##\s+{re.escape(version)}(?:\b|\s|（|\()")
+              for line in notes_path.read_text(encoding="utf-8").splitlines():
+                  if line.startswith("## "):
+                      if collecting:
+                          break
+                      if header_re.match(line):
+                          collecting = True
+                          continue
+                  elif collecting and line.strip():
+                      captured.append(line.strip())
+          if not captured:
+              captured = [f"MIsay {version} ({build}) 应用内自动更新版本。"]
+          description_html = "<br/>".join(escape(line.lstrip("-• ").strip()) for line in captured)
+
+          xml = f"""<?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <channel>
+              <title>MIsay Updates{escape(title_suffix)}</title>
+              <link>https://github.com/{escape(repo)}/releases</link>
+              <description>Self-hosted Sparkle EdDSA updates for MIsay</description>
+              <language>zh-Hans</language>
+              <item>
+                <title>MIsay {escape(version)}</title>
+                <pubDate>{escape(pub_date)}</pubDate>
+                <sparkle:version>{escape(build)}</sparkle:version>
+                <sparkle:shortVersionString>{escape(version)}</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>{escape(min_os)}</sparkle:minimumSystemVersion>
+                <description><![CDATA[<p>{description_html}</p>]]></description>
+                <enclosure url="{escape(url)}" length="{length}" type="application/octet-stream" sparkle:edSignature="{escape(sig)}" />
+              </item>
+            </channel>
+          </rss>
+          """
+          pathlib.Path(out_path).write_text(xml, encoding="utf-8")
+          PY_APPCAST
+            print "MISAY SPARKLE APPCAST VERIFY PASS: $APPCAST_NAME -> $SPARKLE_ZIP_NAME"
+          fi
+
           (
             cd "$ARTIFACT_DIR"
-            shasum -a 256 "$DMG_BASENAME" "MIsay-macOS-unsigned.zip" > SHA256SUMS.txt
+            checksum_targets=("$DMG_BASENAME" "$SPARKLE_ZIP_NAME" "MIsay-macOS-unsigned.zip")
+            if [[ -f "$APPCAST_NAME" ]]; then
+              checksum_targets+=("$APPCAST_NAME")
+            fi
+            shasum -a 256 "${checksum_targets[@]}" > SHA256SUMS.txt
           )
 
           # Verify PKG does NOT contain SayAll paths
@@ -575,6 +716,8 @@ jobs:
 
           echo "ARTIFACT_DIR=$ARTIFACT_DIR" >> "$GITHUB_ENV"
           echo "DMG_BASENAME=$DMG_BASENAME" >> "$GITHUB_ENV"
+          echo "SPARKLE_ZIP_NAME=$SPARKLE_ZIP_NAME" >> "$GITHUB_ENV"
+          echo "APPCAST_NAME=$APPCAST_NAME" >> "$GITHUB_ENV"
 
           {
             echo "## MIsay — Unsigned Standalone macOS Build"
@@ -583,6 +726,7 @@ jobs:
             echo "- **Virtual Mic Driver**: \`MIsayV2ch.driver\` (\`com.misay.MIsayV2ch\`, device \`MIsay\`)"
             echo "- **Version**: \`$VERSION ($BUILD)\`"
             echo "- **Variant**: \`$RELEASE_VARIANT\` (\`$RELEASE_ARCH\`)"
+            echo "- **Sparkle Archive**: \`$SPARKLE_ZIP_NAME\` (EdDSA signed in-app auto-update)"
             echo "- **Build Channel**: \`public\` (ad-hoc signed, unnotarized, zero overlap with SayAll)"
             echo "- **Commit**: \`$GITHUB_SHA\`"
             echo ""
@@ -599,15 +743,16 @@ jobs:
           path: |
             ${{ env.ARTIFACT_DIR }}/*.dmg
             ${{ env.ARTIFACT_DIR }}/*.dmg.sha256
-            ${{ env.ARTIFACT_DIR }}/MIsay-macOS-unsigned.zip
+            ${{ env.ARTIFACT_DIR }}/MIsay-*.zip
+            ${{ env.ARTIFACT_DIR }}/misay-appcast*.xml
             ${{ env.ARTIFACT_DIR }}/SHA256SUMS.txt
           retention-days: 30
           if-no-files-found: error
 
   publish_misay_release:
-    name: Publish MIsay GitHub Release
+    name: Publish MIsay GitHub Release & Sparkle Feed
     needs: build_unsigned_macos
-    if: ${{ inputs.publish_github_release == true || startsWith(github.ref, 'refs/tags/misay-v') }}
+    if: ${{ inputs.publish_github_release == true || startsWith(github.ref, 'refs/tags/misay-v') || (github.event_name == 'push' && github.ref == 'refs/heads/feat/macos-popover-ui-optimization') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -621,23 +766,48 @@ jobs:
           name: misay-macos-unsigned-${{ inputs.release_variant || 'apple-silicon' }}-${{ github.sha }}
           path: release-assets
 
-      - name: Create or update MIsay GitHub Release
+      - name: Create or update MIsay GitHub Release and rolling Sparkle appcast
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          VERSION="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist","rb"))["CFBundleShortVersionString"])')"
+          BUILD="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist","rb"))["CFBundleVersion"])')"
           if [[ "$GITHUB_REF" == refs/tags/misay-v* ]]; then
             TAG_NAME="${GITHUB_REF#refs/tags/}"
           else
-            VERSION="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist","rb"))["CFBundleShortVersionString"])')"
-            BUILD="$(python3 -c 'import plistlib; print(plistlib.load(open("Resources/Info.plist","rb"))["CFBundleVersion"])')"
             TAG_NAME="misay-v${VERSION}-${BUILD}"
           fi
+
+          # Exclude the bundled manual zip from GitHub Release assets so Sparkle & users only see clean DMG + Sparkle ZIP + appcast.
+          rm -f release-assets/MIsay-macOS-unsigned.zip
+
+          RELEASE_NOTES="MIsay ${VERSION} (${BUILD}) 独立版（内置 Sparkle 2 EdDSA 无付费签名应用内自动更新）。\n\n- **已有 MIsay（2.0.16 build 493+）**：直接在 App 内点「检查更新」或等待自动检查，进度条下载完成后自动覆盖安装并重启。\n- **首次安装 / 从旧版 2.0.15 升级**：下载 \`MIsay-${VERSION}-${BUILD}-unsigned.dmg\`，首次打开前如遇拦截执行 \`xattr -dr com.apple.quarantine .\`，安装后以后即可全部在 App 内自动更新。"
+
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" \
+              --title "MIsay ${VERSION} (${BUILD})" \
+              --notes "$(printf '%b' "$RELEASE_NOTES")"
             gh release upload "$TAG_NAME" release-assets/* --clobber
           else
             gh release create "$TAG_NAME" release-assets/* \
-              --title "MIsay ${TAG_NAME}" \
-              --notes "Unsigned standalone MIsay macOS build (isolated from SayAll). After downloading, run \`xattr -dr com.apple.quarantine .\` before opening the installer." \
-              --target "$GITHUB_SHA"
+              --title "MIsay ${VERSION} (${BUILD})" \
+              --notes "$(printf '%b' "$RELEASE_NOTES")" \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
+
+          # Update permanent rolling Sparkle feed tag `misay-latest` so MIsay.app always resolves the latest signed appcast.
+          shopt -s nullglob
+          appcast_files=(release-assets/misay-appcast*.xml)
+          if (( ${#appcast_files[@]} > 0 )); then
+            if gh release view misay-latest >/dev/null 2>&1; then
+              gh release upload misay-latest "${appcast_files[@]}" --clobber
+            else
+              gh release create misay-latest "${appcast_files[@]}" \
+                --title "MIsay Sparkle Appcast Feed" \
+                --notes "Rolling Sparkle 2 EdDSA appcast feed for MIsay in-app auto-updates." \
+                --target "$GITHUB_SHA" \
+                --prerelease
+            fi
           fi

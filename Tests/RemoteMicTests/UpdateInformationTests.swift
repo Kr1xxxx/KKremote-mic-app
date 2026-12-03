@@ -196,6 +196,25 @@ struct UpdateInformationTests {
             == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast-intel.xml")
         #expect(intelSelection.feedURLString(checksForPreReleaseUpdates: true)
             == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/appcast-intel.xml")
+
+        let misayArm = UpdateFeedSelection(
+            stableFeedURLString: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/misay-latest/misay-appcast.xml"
+        )
+        #expect(misayArm.appcastAssetName == "misay-appcast.xml")
+        #expect(misayArm.feedURLString(checksForPreReleaseUpdates: false)
+            == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/misay-latest/misay-appcast.xml")
+
+        let misayIntel = UpdateFeedSelection(
+            stableFeedURLString: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/misay-latest/misay-appcast-intel.xml"
+        )
+        #expect(misayIntel.appcastAssetName == "misay-appcast-intel.xml")
+        #expect(misayIntel.feedURLString(checksForPreReleaseUpdates: false)
+            == "https://github.com/Kr1xxxx/KKremote-mic-app/releases/download/misay-latest/misay-appcast-intel.xml")
+
+        let mismatchedMisay = UpdateFeedSelection(
+            stableFeedURLString: "https://github.com/Kr1xxxx/KKremote-mic-app/releases/latest/download/misay-appcast.xml"
+        )
+        #expect(mismatchedMisay.validatedStableFeedURL == nil)
     }
 
     @Test func updateVersionComparisonTreatsEqualAndOlderVersionsAsNotNewer() {
