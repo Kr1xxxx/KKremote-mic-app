@@ -669,7 +669,7 @@ struct VirtualAudioConnectionLifecycleTests {
             encoding: .utf8
         )
 
-        #expect(source.contains("enqueueAudio: { [weak self] samples in\n            self?.enqueueVoiceFnTapAudio(samples)"))
+        #expect(source.contains("enqueueAudio: { [weak self] samples in\n                self?.enqueueVoiceFnTapAudio(samples)"))
         #expect(source.contains("deliveryGeneration: deliveryGeneration"))
         #expect(source.contains("route: handledByFnTapMode ? .virtualAudioViaFnTap : .virtualAudioDirect"))
         #expect(source.contains("route: .virtualAudioDirect"))
@@ -1482,7 +1482,7 @@ struct VirtualAudioConnectionLifecycleTests {
         #expect(modelSource.contains("VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange("))
         #expect(modelSource.contains("VirtualAudioRecoveryPolicy.debounceDelay("))
         #expect(modelSource.contains("pendingAudioConfigurationCompletions"))
-        #expect(modelSource.contains("source: \"voice_fn_tap\",\n                operationID: operationID,\n                maximumDelay: nil"))
+        #expect(modelSource.contains("source: \"voice_fn_tap\",\n                    operationID: operationID,\n                    maximumDelay: nil"))
         #expect(modelSource.contains("chromecastVoiceActive || chromecastVoiceStopping || pendingChromecastVoiceStart"))
     }
 }
