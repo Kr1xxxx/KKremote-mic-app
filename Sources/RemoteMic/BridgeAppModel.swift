@@ -2252,7 +2252,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 "RECORDING ASSET playback_failed",
                 "record_id=\(asset.id.uuidString)",
                 "session_id=\(asset.sessionID.uuidString)",
-                "application_key=\(AppLogger.stableToken(asset.applicationKey ?? "__unknown__"))",
+                "application_key_present=\(asset.applicationKey != nil)",
                 "date=\(asset.localDateKey)",
                 "reason=\(failure.logReason)",
                 "stage=\(stage.rawValue)",
@@ -7088,10 +7088,14 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             resetAppleRemoteAppSwitcherDiagnostics()
             return
         }
+        let originKnown = origin != "unknown"
+        let currentKnown = current != "unknown"
+        let originChanged = originKnown && currentKnown && origin != current
         AppLogger.shared.write(
             "APPLE REMOTE APP SWITCHER operation_id=\(operationID) " +
                 "phase=ended reason=\(reason) confirmed=\(confirmed) " +
-                "origin=\(origin) current=\(current) " +
+                "origin_known=\(originKnown) current_known=\(currentKnown) " +
+                "origin_changed=\(originChanged) " +
                 "is_active_before=\(wasActive) " +
                 "is_active_after=\(appleRemoteAppSwitcherSession.isActive) " +
                 "command_release=\(releaseSubmitted) \(summary)"
@@ -7152,11 +7156,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             } else {
                 probeResult = "diagnostic_unknown"
             }
+            let targetResolved = target != nil
+            let frontmostKnown = frontmost != "unknown"
+            let frontmostMatchesTarget = target != nil && frontmost == target
             AppLogger.shared.write(
                 "APPLE REMOTE APP SWITCHER operation_id=\(operationID) " +
                     "phase=visibility_probe result=\(probeResult) " +
-                    "probe_delay_ms=\(delays[probeIndex]) origin=\(origin) " +
-                    "target_bundle=\(target ?? "unknown") frontmost_bundle=\(frontmost) " +
+                    "probe_delay_ms=\(delays[probeIndex]) origin_known=\(originIsKnown) " +
+                    "target_resolved=\(targetResolved) frontmost_known=\(frontmostKnown) " +
+                    "frontmost_matches_target=\(frontmostMatchesTarget) " +
                     "process_active=\(self.optionalDiagnosticBool(snapshot?.processActive)) " +
                     "process_hidden=\(self.optionalDiagnosticBool(snapshot?.processHidden)) " +
                     "process_terminated=\(self.optionalDiagnosticBool(snapshot?.processTerminated)) " +
@@ -7176,7 +7184,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 AppLogger.shared.write(
                     "APPLE REMOTE APP SWITCHER operation_id=\(operationID) " +
                         "phase=minimized_restore probe_delay_ms=\(delays[probeIndex]) " +
-                        "target_bundle=\(target ?? "unknown") result=\(restore.rawValue)"
+                        "target_resolved=\(targetResolved) result=\(restore.rawValue)"
                 )
             }
 
@@ -7208,7 +7216,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             AppLogger.shared.write(
                 "APPLE REMOTE APP SWITCHER operation_id=\(operationID) " +
                     "phase=terminal terminal_result=\(terminalResult) " +
-                    "target_bundle=\(target ?? "unknown") frontmost_bundle=\(frontmost) " +
+                    "target_resolved=\(targetResolved) frontmost_matches_target=\(frontmostMatchesTarget) " +
                     summary
             )
         }
@@ -11024,7 +11032,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             AppLogger.shared.write(
                 "RECORDING ASSET application_fallback " +
                     "name_present=\(!frontmostApplication.applicationName.isEmpty) " +
-                    "bundle=\(frontmostApplication.bundleIdentifier)"
+                    "bundle_present=\(!frontmostApplication.bundleIdentifier.isEmpty)"
             )
         } else {
             AppLogger.shared.write("RECORDING ASSET application_fallback unavailable")

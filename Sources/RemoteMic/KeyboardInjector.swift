@@ -933,7 +933,7 @@ enum KeyboardInjector {
     ) {
         guard let url = applicationURL(application) else {
             AppLogger.shared.write(
-                "APP ACTION unavailable bundle=\(application.bundleIdentifier) custom=true"
+                "APP ACTION unavailable app_scope=custom custom=true"
             )
             completion?(false)
             return
@@ -942,7 +942,7 @@ enum KeyboardInjector {
         // clears the web composer's focus for about two seconds.
         if let frontmost = frontmostApplication(), frontmost.bundleIdentifier == application.bundleIdentifier {
             AppLogger.shared.write(
-                "APP ACTION skipped bundle=\(application.bundleIdentifier) reason=already_frontmost custom=true"
+                "APP ACTION skipped app_scope=custom reason=already_frontmost custom=true"
             )
             guard focusAllowed else {
                 logCustomApplicationFocusSkipped(application)
@@ -961,14 +961,14 @@ enum KeyboardInjector {
         applicationOpener(url, application) { processIdentifier, error in
             if let error {
                 AppLogger.shared.write(
-                    "APP ACTION failed bundle=\(application.bundleIdentifier) custom=true " +
+                    "APP ACTION failed app_scope=custom custom=true " +
                         AppLogger.errorFields(error)
                 )
                 completion?(false)
                 return
             }
             AppLogger.shared.write(
-                "APP ACTION opened bundle=\(application.bundleIdentifier) custom=true"
+                "APP ACTION opened app_scope=custom custom=true"
             )
             guard focusAllowed else {
                 logCustomApplicationFocusSkipped(application)
@@ -988,7 +988,7 @@ enum KeyboardInjector {
         _ application: CustomApplicationProfile
     ) {
         AppLogger.shared.write(
-            "APP ACTION focus skipped bundle=\(application.bundleIdentifier) " +
+            "APP ACTION focus skipped app_scope=custom " +
                 "custom=true reason=verification_pending"
         )
     }
@@ -1051,7 +1051,7 @@ enum KeyboardInjector {
             if applicationIsFrontmost(processIdentifier) {
                 guard isAccessibilityTrusted else {
                     AppLogger.shared.write(
-                        "APP FOCUS skipped bundle=\(application.bundleIdentifier) " +
+                        "APP FOCUS skipped app_scope=custom " +
                             "method=custom reason=not_trusted"
                     )
                     return
@@ -1063,7 +1063,7 @@ enum KeyboardInjector {
                     if let shortcut = application.focusShortcut {
                         postKey(code: CGKeyCode(shortcut.keyCode), flags: shortcut.cgEventFlags)
                         AppLogger.shared.write(
-                            "APP FOCUS succeeded bundle=\(application.bundleIdentifier) " +
+                            "APP FOCUS succeeded app_scope=custom " +
                                 "method=custom_shortcut"
                         )
                         return
@@ -1076,7 +1076,7 @@ enum KeyboardInjector {
                        )
                     {
                         AppLogger.shared.write(
-                            "APP FOCUS succeeded bundle=\(application.bundleIdentifier) " +
+                            "APP FOCUS succeeded app_scope=custom " +
                                 "method=custom_accessibility"
                         )
                         return
@@ -1094,7 +1094,7 @@ enum KeyboardInjector {
                 )
             } else if focusRequests.isCurrent(requestID) {
                 AppLogger.shared.write(
-                    "APP FOCUS failed bundle=\(application.bundleIdentifier) " +
+                    "APP FOCUS failed app_scope=custom " +
                         "method=custom reason=target_not_focused"
                 )
             }
