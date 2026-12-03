@@ -1181,6 +1181,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     )
     private var transcriptHistoryToggleCancellable: AnyCancellable?
     private var recordingToggleCancellable: AnyCancellable?
+    private var preferredInputSourceSettingCancellable: AnyCancellable?
     private var membershipAccessCancellable: AnyCancellable?
     private var membershipCompanionAccessCancellable: AnyCancellable?
     private var membershipAccountCancellable: AnyCancellable?
@@ -2009,6 +2010,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 }
                 self.refreshRecordingAssets()
             }
+        preferredInputSourceSettingCancellable = Publishers.CombineLatest(
+            settings.$onboardingVoiceTool.removeDuplicates(),
+            settings.$voiceKeyMode.removeDuplicates()
+        )
+        .dropFirst()
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _, _ in
+            self?.syncPreferredInputSourceMonitor()
+        }
     }
 
     func startIfNeeded() {
@@ -3401,6 +3411,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                                 "state={\(outputState)}"
                         )
                         self.releaseVirtualAudioOutputIfUnused(reason: "startup_system_suspended")
+                    } else if configured, !self.hasActiveVirtualAudioSource {
+                        self.scheduleIdleVirtualAudioRelease()
                     }
                     self.startBluetoothConnections()
                     AppLogger.shared.write(
@@ -4013,6 +4025,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         isAudioOutputReady = audioOutput.isReadyForTestTone
         guard !isAudioOutputReady else {
             invalidatePendingAudioRecovery()
+            if !hasActiveVirtualAudioSource {
+                scheduleIdleVirtualAudioRelease()
+            }
             AppLogger.shared.write(
                 "AUDIO HEALTH ready reason=\(reason) state={\(audioOutput.diagnosticState())}"
             )
@@ -4539,6 +4554,26 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         AppLogger.shared.write("AUDIO TEST_TONE cancelled reason=\(logReason)")
     }
 
+    private func syncPreferredInputSourceMonitor(inputMonitoringGranted: Bool? = nil) {
+        let granted = inputMonitoringGranted ?? (appliedHIDPermissionSnapshot ?? .current).inputMonitoringGranted
+        let needsMonitor = started
+            && granted
+            && settings.voiceKeyMode == .function
+            && settings.onboardingVoiceTool.preferredInputSourceID != nil
+        if needsMonitor {
+            preferredInputSourceMonitor.start()
+        } else {
+            preferredInputSourceMonitor.stop(
+                preservingExplicitVoiceSession: VoiceKeySessionPreservationPolicy
+                    .shouldPreserveInputSourceSession(
+                        latchHeld: voiceKeyLatch.isHeld,
+                        heldMode: heldVoiceKeyMode,
+                        pendingMode: pendingVoiceKeyMode
+                    )
+            )
+        }
+    }
+
     func applyHIDSettings(
         allowVoiceKeyModeFallback: Bool = true,
         restartSiriRemote: Bool = true
@@ -4559,18 +4594,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if !permissionSnapshot.accessibilityGranted {
             _ = releaseVoiceKeyIfNeeded()
         }
-        if started, permissionSnapshot.inputMonitoringGranted {
-            preferredInputSourceMonitor.start()
-        } else {
-            preferredInputSourceMonitor.stop(
-                preservingExplicitVoiceSession: VoiceKeySessionPreservationPolicy
-                    .shouldPreserveInputSourceSession(
-                        latchHeld: voiceKeyLatch.isHeld,
-                        heldMode: heldVoiceKeyMode,
-                        pendingMode: pendingVoiceKeyMode
-                    )
-            )
-        }
+        syncPreferredInputSourceMonitor(inputMonitoringGranted: permissionSnapshot.inputMonitoringGranted)
         if !settings.customMappingEnabled {
             stopLongRecording(reason: "mapping_disabled")
         }

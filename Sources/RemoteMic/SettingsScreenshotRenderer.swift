@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import SwiftUI
 #if canImport(SayAllButtonProfiles)
@@ -875,3 +876,4 @@ private final class SidebarScreenshotProvider: NSObject {
         return view
     }
 }
+#endif

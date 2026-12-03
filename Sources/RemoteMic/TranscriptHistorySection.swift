@@ -245,7 +245,9 @@ struct TranscriptHistorySection: View {
                 historyContent
             }
 
-            TranscriptAgentAccessSection()
+            if !AppBrandIdentity.current.isMIsay {
+                TranscriptAgentAccessSection()
+            }
             deleteAllRow
         }
         .onAppear {

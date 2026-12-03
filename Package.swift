@@ -14,17 +14,11 @@ let privatePlatformPackagePath = ProcessInfo.processInfo.environment[
 ]
 var remoteMicDependencies: [Target.Dependency] = [
     "AudioExceptionGuard",
-    "AppleRemoteSupport",
-    "AppleRemoteAudioCore",
-    "AppleRemoteHCIProtocol",
-    "AppleRemotePacketLogger",
     "SayAllMCPKit",
     .product(name: "Sparkle", package: "Sparkle"),
 ]
 var remoteMicTestDependencies: [Target.Dependency] = [
     "RemoteMic",
-    "AppleRemoteAudioCore",
-    "AppleRemotePacketLogger",
 ]
 var packageTargets: [Target] = []
 let macRemotePackagePath = ProcessInfo.processInfo.environment[
@@ -766,7 +760,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RemoteMicTests",
-            dependencies: remoteMicTestDependencies + ["SayAllMCPKit", "AppleRemoteHCIProtocol"],
+            dependencies: remoteMicTestDependencies + ["SayAllMCPKit"],
             path: "Tests/RemoteMicTests",
             // This suite exercises internal source-only BLE hooks. Distribution binaries do not export them.
             exclude: macRemoteEnabled && !privateArtifactsAvailable ? [] : ["WatchBluetoothVoiceJourneyTests.swift"],

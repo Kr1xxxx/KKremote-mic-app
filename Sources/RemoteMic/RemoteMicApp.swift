@@ -142,30 +142,7 @@ enum RemoteMicApp {
             let arguments = Array(ProcessInfo.processInfo.arguments.dropFirst())
             exit(AgentConfigurationCommand.run(arguments: arguments))
         }
-        if let screenshotDirectory = ProcessInfo.processInfo.environment[
-            "REMOTE_MIC_ACTION_FEEDBACK_SCREENSHOT_DIR"
-        ] {
-            do {
-                try ActionFeedbackScreenshotRenderer.renderAll(
-                    to: URL(fileURLWithPath: screenshotDirectory, isDirectory: true)
-                )
-            } catch {
-                fputs("Action feedback screenshot rendering failed: \(error)\n", stderr)
-                exit(EXIT_FAILURE)
-            }
-            return
-        }
-        if let preview = ProcessInfo.processInfo.environment[
-            "REMOTE_MIC_ACTION_FEEDBACK_PANEL_PREVIEW"
-        ], preview == "success" || preview == "failure" {
-            do {
-                try ActionFeedbackScreenshotRenderer.presentPanelPreview(preview)
-            } catch {
-                fputs("Action feedback panel preview failed: \(error)\n", stderr)
-                exit(EXIT_FAILURE)
-            }
-            return
-        }
+#if DEBUG
         if let screenshotDirectory = ProcessInfo.processInfo.environment[
             "REMOTE_MIC_SETTINGS_SCREENSHOT_DIR"
         ] {
@@ -204,6 +181,7 @@ enum RemoteMicApp {
             }
             return
         }
+#endif
         let bundleIdentifier = Bundle.main.bundleIdentifier
             ?? ApplicationInstanceGuard.fallbackBundleIdentifier
         // runningApplications includes this process; expose the other-instance count
@@ -279,10 +257,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     /// 整窗下限高时，SwiftUI 会在首次布局后把窗口压回内容下限，常量就只剩记录作用。
     private static let settingsWindowFrameSize = NSSize(width: 1067, height: 760)
 
-    private let model = BridgeAppModel()
+    private let model = BridgeAppModel(settings: AppSettings(usagePersistenceDebounce: 2.0))
     private lazy var appIconController = AppIconController()
     private let updateInformation = UpdateInformationStore()
-    private let hardwareAnnouncements = HardwareAnnouncementStore()
     private lazy var localization = LocalizationStore(settings: model.settings)
     private var statusItem: NSStatusItem?
     private var statusItemPresentation: StatusItemPresentation = .disconnected
@@ -494,6 +471,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             accessibilityGranted: accessibilityGranted
         )
         model.settings.discardOnboardingVoiceTrial()
+        model.settings.flushPendingUsagePersistence()
         updateCheckTask?.cancel()
         terminationSignalSources.forEach { $0.cancel() }
         terminationSignalSources.removeAll()
@@ -550,21 +528,6 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             )
             showSettingsWindow()
         }
-
-        guard let request = urls.lazy.compactMap(SayAllDeepLinkRequest.parse).first else {
-            return
-        }
-        AppLogger.shared.write(
-            "DEEPLINK SAYALL source=\(request.source ?? "unknown") " +
-                "status=\(request.status?.rawValue ?? "none") " +
-                "reason=\(request.reason ?? "none")"
-        )
-        NotificationCenter.default.post(
-            name: .sayAllDeepLinkReceived,
-            object: request
-        )
-        showSettingsWindow()
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func installTerminationSignalHandlers() {
@@ -690,7 +653,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     @discardableResult
     private func configureStatusItem() -> Bool {
         guard statusItem == nil else {
-            rebuildStatusMenu()
+            if statusMenu != nil {
+                rebuildStatusMenu()
+            }
             refreshStatusItemPresentation()
             return false
         }
@@ -717,7 +682,6 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             voiceWarningLevel: model.voiceSessionWarningLevel
         )
         refreshStatusItemPresentation()
-        rebuildStatusMenu()
         return true
     }
 
@@ -778,8 +742,10 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         menu.addItem(menuItem("menu.about", action: #selector(showAbout)))
         menu.addItem(versionMenuItem())
         menu.addItem(menuItem("menu.check_for_updates", action: #selector(checkForUpdates)))
-        menu.addItem(menuItem("about.support.github", action: #selector(openGitHub)))
-        menu.addItem(menuItem("about.support.website", action: #selector(openWebsite)))
+        if !AppBrandIdentity.current.isMIsay {
+            menu.addItem(menuItem("about.support.github", action: #selector(openGitHub)))
+            menu.addItem(menuItem("about.support.website", action: #selector(openWebsite)))
+        }
         menu.addItem(.separator())
         menu.addItem(menuItem("common.action.quit", action: #selector(quit)))
         statusMenu = menu
@@ -800,7 +766,11 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func presentStatusMenu() {
-        guard let statusItem, let statusMenu else { return }
+        guard let statusItem else { return }
+        if statusMenu == nil {
+            rebuildStatusMenu()
+        }
+        guard let statusMenu else { return }
         popoverController?.closePopoverIfShown(reason: "status_menu_opened")
         statusItem.menu = statusMenu
         statusItem.button?.performClick(nil)
@@ -1104,9 +1074,6 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func observeModel() {
-        model.$macMicrophoneState.receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.refreshMenuStatus() }
-            .store(in: &subscriptions)
         StatusItemPresentation.publisher(
             physicalConnected: model.$isConnected.eraseToAnyPublisher(),
             phoneConnected: model.$isPhoneRemoteConnected.eraseToAnyPublisher(),
@@ -1120,18 +1087,6 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             // Consume the published snapshot, not properties that @Published has yet to set.
             self?.statusItemPresentation = presentation
             self?.refreshStatusItemPresentation()
-        }
-        .store(in: &subscriptions)
-
-        Publishers.CombineLatest4(
-            model.$connectionStatus,
-            model.$audioStatus,
-            model.$hidStatus,
-            model.$isStreaming
-        )
-        .receive(on: RunLoop.main)
-        .sink { [weak self] _ in
-            self?.refreshMenuStatus()
         }
         .store(in: &subscriptions)
 
@@ -1165,7 +1120,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                     self.localization.locale.identifier
                 )
                 self.configureApplicationMenu()
-                if self.statusItem != nil {
+                if self.statusItem != nil, self.statusMenu != nil {
                     self.rebuildStatusMenu()
                 }
                 self.popoverController?.refreshPreferredContentSizeIfVisible()
@@ -1177,6 +1132,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     }
 
     private func observePhoneRemoteButtonTitles() {
+        guard !AppBrandIdentity.current.isMIsay else { return }
         Publishers.CombineLatest(
             Publishers.CombineLatest4(
                 model.settings.$buttonBindings,
@@ -1502,7 +1458,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                 buttonProfileImportRequests: buttonProfileImportRequests,
                 settingsNavigation: settingsNavigation,
                 updateInformation: updateInformation,
-                hardwareAnnouncements: hardwareAnnouncements,
+                appIconCatalog: appIconController.catalog,
                 checkForUpdates: { [weak self] in self?.checkForUpdates() },
                 refreshUpdateInformation: { [weak self] in
                     self?.refreshUpdateInformation()
@@ -1570,6 +1526,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         window.delegate = nil
         window.contentViewController = nil
         settingsWindowController = nil
+        ImageResourceCache.clearCache()
     }
 
     func windowDidMiniaturize(_ notification: Notification) {

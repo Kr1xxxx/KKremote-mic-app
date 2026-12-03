@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum PopoverMetrics {
@@ -187,27 +188,61 @@ private extension Color {
     }
 }
 
+private enum PopoverPinstripeTileCache {
+    static let lightTile: NSImage = makeTile(
+        baseRGB: (0xF4, 0xF3, 0xEF),
+        stripeRGB: (0xEC, 0xEB, 0xE6)
+    )
+    static let darkTile: NSImage = makeTile(
+        baseRGB: (0x16, 0x17, 0x19),
+        stripeRGB: (0x1E, 0x20, 0x23)
+    )
+
+    private static func makeTile(
+        baseRGB: (UInt8, UInt8, UInt8),
+        stripeRGB: (UInt8, UInt8, UInt8)
+    ) -> NSImage {
+        let width = Int(PopoverMetrics.pinstripePitch)
+        let stripeWidth = Int(PopoverMetrics.pinstripeWidth)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: 1,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: width * 4,
+            bitsPerPixel: 32
+        )!
+        if let ptr = rep.bitmapData {
+            for x in 0..<width {
+                let rgb = x < stripeWidth ? stripeRGB : baseRGB
+                let offset = x * 4
+                ptr[offset] = rgb.0
+                ptr[offset + 1] = rgb.1
+                ptr[offset + 2] = rgb.2
+                ptr[offset + 3] = 255
+            }
+        }
+        let image = NSImage(size: NSSize(width: width, height: 1))
+        image.addRepresentation(rep)
+        return image
+    }
+}
+
 struct PopoverPinstripeBackground: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let palette = PopoverPalette(colorScheme: colorScheme)
-        Canvas(opaque: true, rendersAsynchronously: false) { context, size in
-            let fullRect = CGRect(origin: .zero, size: size)
-            context.fill(Path(fullRect), with: .color(palette.bodyBase))
-
-            let pitch = PopoverMetrics.pinstripePitch
-            let stripeWidth = PopoverMetrics.pinstripeWidth
-            var stripes = Path()
-            var x: CGFloat = 0
-            while x < size.width {
-                stripes.addRect(CGRect(x: x, y: 0, width: stripeWidth, height: size.height))
-                x += pitch
-            }
-            context.fill(stripes, with: .color(palette.bodyStripe))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        let tile = colorScheme == .dark
+            ? PopoverPinstripeTileCache.darkTile
+            : PopoverPinstripeTileCache.lightTile
+        Image(nsImage: tile)
+            .resizable(resizingMode: .tile)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

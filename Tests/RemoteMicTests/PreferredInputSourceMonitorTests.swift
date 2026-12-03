@@ -15,7 +15,8 @@ struct PreferredInputSourceMonitorTests {
         )
 
         #expect(source.contains("let permissionSnapshot = HIDPermissionSnapshot.current"))
-        #expect(source.contains("if started, permissionSnapshot.inputMonitoringGranted"))
+        #expect(source.contains("syncPreferredInputSourceMonitor(inputMonitoringGranted: permissionSnapshot.inputMonitoringGranted)"))
+        #expect(source.contains("settings.onboardingVoiceTool.preferredInputSourceID != nil"))
         #expect(source.contains("preferredInputSourceMonitor.start()"))
         #expect(source.contains("preferredInputSourceMonitor.stop()"))
 

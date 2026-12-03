@@ -303,8 +303,28 @@ jobs:
           done
           iconutil -c icns "$ICONSET_DIR" -o "$MISAY_APP/Contents/Resources/AppIcon.icns"
           mkdir -p "$MISAY_APP/Contents/Resources/AppIcons"
-          cp -f "$MISAY_MASTER_PNG" "$MISAY_APP/Contents/Resources/AppIcons/standard.png"
+          # Downscale in-app preview PNG (Dock/Finder use AppIcon.icns; UI displays at <= 72pt / 144px @2x)
+          sips -z 256 256 "$MISAY_MASTER_PNG" --out "$MISAY_APP/Contents/Resources/AppIcons/standard.png" >/dev/null
           rm -f "$MISAY_APP/Contents/Resources/AppIcons/faceted-duck.png"
+
+          # Strip non-Doubao / SayAll-only bundle bloat & unused SayAllMCP helper from MIsay.app
+          rm -rf "$MISAY_APP/Contents/Helpers/SayAllMCP"
+          rmdir "$MISAY_APP/Contents/Helpers" 2>/dev/null || true
+          rm -f \
+            "$MISAY_APP/Contents/Resources/Onboarding"/weixin-*.png \
+            "$MISAY_APP/Contents/Resources/Onboarding"/vokie-*.png \
+            "$MISAY_APP/Contents/Resources/Onboarding"/feishu-*.png \
+            "$MISAY_APP/Contents/Resources/Onboarding"/appstore-*.png \
+            "$MISAY_APP/Contents/Resources"/community-help-*.png \
+            "$MISAY_APP/Contents/Resources"/*/OnboardingAIAssistantPrompt.txt
+          # Downscale oversized 1024x1536 remote photos in MIsay.app (displayed <= 180pt wide) to cut decoded RAM ~7x
+          for remote_photo in \
+            "$MISAY_APP/Contents/Resources/RC001-remote-photo.png" \
+            "$MISAY_APP/Contents/Resources/RC003-remote-photo.png"; do
+            if [[ -f "$remote_photo" ]]; then
+              sips --resampleHeight 576 "$remote_photo" >/dev/null
+            fi
+          done
 
           # Install custom MIsay menu bar template icons (Idle & Active)
           for icon_name in \
@@ -315,7 +335,7 @@ jobs:
             cp -f "$ROOT/Resources/MIsay/$icon_name" "$MISAY_APP/Contents/Resources/$icon_name"
           done
 
-          # Re-sign MIsay.app cleanly with ad-hoc signature (inside-out for Sparkle + helpers)
+          # Re-sign MIsay.app cleanly with ad-hoc signature (inside-out for Sparkle)
           SPARKLE_B="$MISAY_APP/Contents/Frameworks/Sparkle.framework/Versions/B"
           for inner in \
             "$SPARKLE_B/XPCServices/Downloader.xpc" \
@@ -327,9 +347,6 @@ jobs:
               codesign --force --sign - --timestamp=none "$inner"
             fi
           done
-          if [[ -e "$MISAY_APP/Contents/Helpers/SayAllMCP" ]]; then
-            codesign --force --sign - --timestamp=none "$MISAY_APP/Contents/Helpers/SayAllMCP"
-          fi
           codesign --force --sign - --timestamp=none "$MISAY_APP"
           codesign --verify --deep --strict "$MISAY_APP"
 

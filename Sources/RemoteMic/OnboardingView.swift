@@ -430,11 +430,6 @@ struct OnboardingView: View {
                 break
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .sayAllDeepLinkReceived)) { notification in
-            guard let request = notification.object as? SayAllDeepLinkRequest,
-                  request.source == "vokie" else { return }
-            refreshVoiceToolAvailability()
-        }
     }
 
     private var onboardingModelEvents: some View {
@@ -3658,7 +3653,10 @@ struct OnboardingView: View {
     }
 
     private var allRecognizedVoiceToolsUnavailable: Bool {
-        [OnboardingVoiceTool.doubao, .weixin, .typeless, .vokie].allSatisfy {
+        let recognized: [OnboardingVoiceTool] = AppBrandIdentity.current.isMIsay
+            ? [.doubao]
+            : [.doubao, .weixin, .typeless, .vokie]
+        return recognized.allSatisfy {
             voiceToolAvailability[$0] == .notInstalled
         }
     }
@@ -4369,10 +4367,11 @@ struct OnboardingView: View {
 
     private static func detectVoiceToolAvailability()
         -> [OnboardingVoiceTool: OnboardingVoiceToolAvailability] {
+        let tools: [OnboardingVoiceTool] = AppBrandIdentity.current.isMIsay
+            ? [.doubao]
+            : [.doubao, .weixin, .typeless, .vokie, .other]
         var availability: [OnboardingVoiceTool: OnboardingVoiceToolAvailability] = [:]
-        for tool in [
-            OnboardingVoiceTool.doubao, .weixin, .typeless, .vokie, .other,
-        ] {
+        for tool in tools {
             availability[tool] = OnboardingInputSourceSwitcher.availability(for: tool)
         }
         return availability

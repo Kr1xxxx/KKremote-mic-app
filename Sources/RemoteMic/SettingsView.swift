@@ -755,7 +755,6 @@ struct SettingsView: View {
     @ObservedObject private var membershipFeature: MembershipFeatureIntegration
     @ObservedObject private var loginItemService: LoginItemService
     @ObservedObject private var updateInformation: UpdateInformationStore
-    @ObservedObject private var hardwareAnnouncements: HardwareAnnouncementStore
     @EnvironmentObject private var localization: LocalizationStore
     @Environment(\.colorScheme) private var colorScheme
 
@@ -815,9 +814,9 @@ struct SettingsView: View {
     @State private var customApplicationLearningStates: [UUID: CustomApplicationLearningState] = [:]
     @State private var scrollRegionCountdowns: [UUID: Int] = [:]
     @State private var scrollRegionMessages: [UUID: String] = [:]
-    @State private var bluetoothAuthorization = CBManager.authorization
-    @State private var inputMonitoringGranted = HIDRemoteMonitor.isInputMonitoringGranted
-    @State private var accessibilityGranted = KeyboardInjector.isAccessibilityTrusted
+    @State private var bluetoothAuthorization: CBManagerAuthorization = .notDetermined
+    @State private var inputMonitoringGranted = false
+    @State private var accessibilityGranted = false
     @State private var configurationExportSequence = 0
     @State private var configurationImportSequence = 0
     @State private var configurationStatus: ConfigurationStatus?
@@ -838,7 +837,6 @@ struct SettingsView: View {
         buttonProfileImportRequests: ButtonProfileImportRequestStore = ButtonProfileImportRequestStore(),
         settingsNavigation: SettingsNavigationStore = SettingsNavigationStore(),
         updateInformation: UpdateInformationStore,
-        hardwareAnnouncements: HardwareAnnouncementStore = HardwareAnnouncementStore(),
         checkForUpdates: @escaping () -> Void = {},
         refreshUpdateInformation: @escaping () -> Void = {},
         setDockIconVisible: @escaping (Bool) -> Void = { _ in },
@@ -895,7 +893,6 @@ struct SettingsView: View {
         }
         loginItemService = model.loginItemService
         self.updateInformation = updateInformation
-        self.hardwareAnnouncements = hardwareAnnouncements
         self.checkForUpdates = checkForUpdates
         self.refreshUpdateInformation = refreshUpdateInformation
         self.setDockIconVisible = setDockIconVisible
@@ -1501,7 +1498,9 @@ struct SettingsView: View {
                     }
                         .frame(width: SettingsPageBehavior.mappingRemoteCardWidth + 32, alignment: .top)
                     VStack(spacing: 14) {
-                        phoneConnectionsPanel
+                        if !AppBrandIdentity.current.isMIsay {
+                            phoneConnectionsPanel
+                        }
                         audioSettingsPanel
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -7164,7 +7163,9 @@ struct SettingsView: View {
             PageHeader(title: localization.text("statistics.page.title"))
         } content: {
             VStack(spacing: 14) {
-                sharePanel(for: .statistics)
+                if !AppBrandIdentity.current.isMIsay {
+                    sharePanel(for: .statistics)
+                }
                 statisticsSummaryGrid
                 StatisticsColumnsLayout {
                     statisticsRankingPanel
@@ -7750,8 +7751,6 @@ struct SettingsView: View {
                         .padding(.vertical, 4)
                     }
 
-                    hardwareAnnouncementPanel
-
                     GlassPanel {
                         VStack(spacing: 0) {
                     inlinePermissionsSection
@@ -8014,28 +8013,30 @@ struct SettingsView: View {
                             }
                             .padding(.vertical, 8)
 
-                            Button {
-                                CommunityHelpLog.write("requested", source: .settings)
-                                isCommunityHelpPresented = true
-                            } label: {
-                                HStack(alignment: .top, spacing: 14) {
-                                    Image(systemName: "qrcode")
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(Color.accentColor)
-                                        .frame(width: 34, alignment: .leading)
-                                    Text(verbatim: localization.text("community.help.entry"))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: 0)
+                            if !brand.isMIsay {
+                                Button {
+                                    CommunityHelpLog.write("requested", source: .settings)
+                                    isCommunityHelpPresented = true
+                                } label: {
+                                    HStack(alignment: .top, spacing: 14) {
+                                        Image(systemName: "qrcode")
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(Color.accentColor)
+                                            .frame(width: 34, alignment: .leading)
+                                        Text(verbatim: localization.text("community.help.entry"))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                            .multilineTextAlignment(.leading)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .focusable(false)
+                                .padding(.vertical, 6)
+                                .accessibilityIdentifier("settings.community_help")
                             }
-                            .buttonStyle(.plain)
-                            .focusable(false)
-                            .padding(.vertical, 6)
-                            .accessibilityIdentifier("settings.community_help")
                             }
                         }
                     }
@@ -8052,14 +8053,15 @@ struct SettingsView: View {
 
                     inlineDiagnosticsSection
 
-                    settingsSupportSection
+                    if !brand.isMIsay {
+                        settingsSupportSection
+                    }
                         }
                     }
                 }
             }
         }
         .onAppear {
-            hardwareAnnouncements.refresh()
             guard !SettingsVisualRenderingPolicy.isScreenshotHarness else { return }
             guard UpdateCheckPolicy(
                 checksForPreReleaseUpdates: settings.checksForPreReleaseUpdates
@@ -8097,33 +8099,6 @@ struct SettingsView: View {
         }
         .padding(.vertical, 12)
         .overlay(alignment: .bottom) { Divider() }
-    }
-
-    @ViewBuilder
-    private var hardwareAnnouncementPanel: some View {
-        ForEach(hardwareAnnouncements.announcements) { announcement in
-            GlassPanel {
-                HStack(alignment: .top, spacing: 14) {
-                    Image(systemName: "sparkles")
-                        .font(.title3)
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 34)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(announcement.title(for: localization.locale))
-                            .font(.subheadline.weight(.semibold))
-                        Text(announcement.message(for: localization.locale))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    Link(destination: announcement.downloadURL) {
-                        Label("about.hardware.download", systemImage: "arrow.down.circle")
-                    }
-                    .compatibilityButtonStyle(.prominent)
-                }
-            }
-        }
     }
 
     private func sharePanel(for section: SettingsSection) -> some View {

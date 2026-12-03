@@ -286,4 +286,33 @@ struct MIsayBrandIsolationTests {
             return
         }
     }
+
+    @Test func misayOnboardingOnlyExposesDoubaoVoiceTool() {
+        let availability: [OnboardingVoiceTool: OnboardingVoiceToolAvailability] = [
+            .doubao: .available,
+            .weixin: .available,
+            .typeless: .available,
+            .vokie: .available,
+            .other: .available,
+        ]
+        #expect(OnboardingVoiceToolVisibilityPolicy.visibleTools(availability: availability, isMIsay: true) == [.doubao])
+        #expect(OnboardingVoiceToolVisibilityPolicy.visibleTools(availability: availability, isMIsay: false).contains(.weixin))
+    }
+
+    @Test func debouncedUsagePersistenceFlushesButtonPressStatistics() {
+        let suiteName = "MIsayDebouncedUsage.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults, usagePersistenceDebounce: 10.0)
+        settings.recordButtonPress()
+        settings.recordButtonPress()
+        // Not written synchronously yet while debounce window is open.
+        #expect(defaults.object(forKey: "usage.totalButtonPressCount") == nil)
+
+        settings.flushPendingUsagePersistence()
+        #expect(defaults.object(forKey: "usage.totalButtonPressCount") != nil)
+        let restored = AppSettings(defaults: defaults)
+        #expect(restored.totalButtonPressCount == 2)
+    }
 }

@@ -882,8 +882,12 @@ enum OnboardingVoiceToolAvailability: String, Equatable, Hashable {
 
 enum OnboardingVoiceToolVisibilityPolicy {
     static func visibleTools(
-        availability: [OnboardingVoiceTool: OnboardingVoiceToolAvailability]
+        availability: [OnboardingVoiceTool: OnboardingVoiceToolAvailability],
+        isMIsay: Bool = AppBrandIdentity.current.isMIsay
     ) -> [OnboardingVoiceTool] {
+        if isMIsay {
+            return [.doubao]
+        }
         var tools: [OnboardingVoiceTool] = [.doubao]
         if availability[.weixin] == .available {
             tools.append(.weixin)

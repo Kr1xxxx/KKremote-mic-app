@@ -983,9 +983,45 @@ final class AppSettings: ObservableObject {
     /// 自动回退只改变当前画布。后续去重/合并迁移这条临时选中项时，不得写回偏好。
     private var selectedRemoteProfileIsTransient = false
 
+    private let usagePersistenceDebounce: TimeInterval
+    private var pendingUsagePersistenceWorkItem: DispatchWorkItem?
+    private var hasPendingUsagePersistence = false
+
+    deinit {
+        flushPendingUsagePersistence()
+    }
+
+    func flushPendingUsagePersistence() {
+        pendingUsagePersistenceWorkItem?.cancel()
+        pendingUsagePersistenceWorkItem = nil
+        guard hasPendingUsagePersistence else { return }
+        hasPendingUsagePersistence = false
+        defaults.set(NSNumber(value: totalButtonPressCount), forKey: Keys.totalButtonPressCount)
+        if let data = try? JSONEncoder().encode(dailyStatistics) {
+            defaults.set(data, forKey: Keys.dailyStatistics)
+        }
+    }
+
+    private func scheduleUsagePersistence() {
+        hasPendingUsagePersistence = true
+        pendingUsagePersistenceWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.flushPendingUsagePersistence()
+        }
+        pendingUsagePersistenceWorkItem = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + usagePersistenceDebounce,
+            execute: work
+        )
+    }
+
     @Published private(set) var totalButtonPressCount: UInt64 {
         didSet {
-            defaults.set(NSNumber(value: totalButtonPressCount), forKey: Keys.totalButtonPressCount)
+            if usagePersistenceDebounce > 0 {
+                scheduleUsagePersistence()
+            } else {
+                defaults.set(NSNumber(value: totalButtonPressCount), forKey: Keys.totalButtonPressCount)
+            }
         }
     }
 
@@ -995,7 +1031,9 @@ final class AppSettings: ObservableObject {
 
     @Published private var dailyStatistics: [String: DailyUsageStatistics] {
         didSet {
-            if let data = try? JSONEncoder().encode(dailyStatistics) {
+            if usagePersistenceDebounce > 0 {
+                scheduleUsagePersistence()
+            } else if let data = try? JSONEncoder().encode(dailyStatistics) {
                 defaults.set(data, forKey: Keys.dailyStatistics)
             }
         }
@@ -1180,9 +1218,13 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        usagePersistenceDebounce: TimeInterval = 0
+    ) {
         var corruptedKeys: [String] = []
         self.defaults = defaults
+        self.usagePersistenceDebounce = max(0, usagePersistenceDebounce)
         Self.restoreInterruptedOnboardingTrial(in: defaults)
         remoteDeviceProfiles = []
         selectedRemoteProfileID = nil

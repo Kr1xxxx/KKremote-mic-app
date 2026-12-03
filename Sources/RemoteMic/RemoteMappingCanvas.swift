@@ -436,22 +436,14 @@ struct RemoteMappingCanvas: View {
 }
 
 private enum MappingRemoteImageResource {
-    private static let images: [String: NSImage] = {
-        var images: [String: NSImage] = [:]
-        for entry in VoiceRemoteCatalog.entries {
-            guard let url = RemoteMicResourceBundle.mainOrDevelopment.url(
-                forResource: entry.photoResource,
-                withExtension: "png"
-            ), let image = NSImage(contentsOf: url) else { continue }
-            images[entry.photoResource] = image
-        }
-        return images
-    }()
-
     static func image(for model: XiaomiRemoteModel?) -> NSImage? {
         let resourceName = VoiceRemoteCatalog.photoResource(for: model ?? .rc003)
             ?? "RC003-remote-photo"
-        return images[resourceName]
+        guard let url = RemoteMicResourceBundle.mainOrDevelopment.url(
+            forResource: resourceName,
+            withExtension: "png"
+        ) else { return nil }
+        return ImageResourceCache.image(at: url)
     }
 }
 
