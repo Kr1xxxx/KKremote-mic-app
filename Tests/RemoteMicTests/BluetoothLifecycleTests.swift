@@ -1456,4 +1456,34 @@ struct BluetoothLifecycleTests {
         #expect(bridgeSource.contains("discoveryWasManual = true"))
         #expect(onboardingSource.contains("model.findRemoteDevices()"))
     }
+
+    @Test func cachedTargetBypassEnablesImmediateFallbackWithoutAdvancingFailureBackoff() {
+        var policy = BluetoothReconnectPolicy()
+        #expect(policy.allowsCachedTargetRetrieval)
+        #expect(policy.consecutiveFailureCount == 0)
+
+        policy.bypassCachedTarget(at: 100)
+        #expect(!policy.allowsCachedTargetRetrieval)
+        #expect(policy.consecutiveFailureCount == 0)
+        #expect(!policy.shouldRetrieveCachedTarget(at: 110))
+        #expect(policy.shouldRetrieveCachedTarget(at: 160))
+    }
+
+    @Test func bleStabilityGuardsAreWiredInProductionBridgeAndModel() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let bridgeSource = try String(contentsOf: root.appendingPathComponent(
+            "Sources/RemoteMic/XiaomiBluetoothBridge.swift"
+        ), encoding: .utf8)
+        let modelSource = try String(contentsOf: root.appendingPathComponent(
+            "Sources/RemoteMic/BridgeAppModel.swift"
+        ), encoding: .utf8)
+
+        #expect(bridgeSource.contains("fallbackToDiscoveryAfterCachedTargetFailure("))
+        #expect(bridgeSource.contains("startDisconnectTimeout(generation:"))
+        #expect(bridgeSource.contains("peripheralIsReady(toSendWriteWithoutResponse"))
+        #expect(bridgeSource.contains("if capabilitiesSubmission.isWritten {\n            lifecycle = .awaitingCapabilities(generation)\n        }"))
+        #expect(bridgeSource.contains("if trigger == .automatic, lifecycle != .stopped {"))
+        #expect(modelSource.contains("pendingSystemWakeBluetoothRecovery"))
+    }
 }

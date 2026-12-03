@@ -1404,6 +1404,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var pendingVirtualAudioRelease: (generation: UInt64, reason: String)?
     private var idleVirtualAudioReleaseWorkItem: DispatchWorkItem?
     private var systemAudioSuspensionState = SystemAudioSuspensionState()
+    private var pendingSystemWakeBluetoothRecovery = false
     private var managedDefaultInputTransition: ManagedDefaultInputTransition?
     private lazy var audioHardwareListener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
         let properties = Self.audioHardwarePropertyNames(count: count, addresses: addresses)
@@ -2034,6 +2035,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         guard started else { return }
         started = false
         onboardingAudioPreparationActive = false
+        pendingSystemWakeBluetoothRecovery = false
         cancelHIDMappingRecovery(reason: "app_stop")
         cancelVoiceFunctionMappingWakeRecovery(reason: "app_stop")
         completedUpdateHIDRecoveryWorkItem?.cancel()
@@ -3572,8 +3574,14 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         } else if event.isSuspending {
             cancelVoiceFunctionMappingWakeRecovery(reason: event.rawValue)
         }
+        if started, event == .systemDidWake, systemAudioSuspensionState.isSuspended {
+            pendingSystemWakeBluetoothRecovery = true
+        }
         guard started, changed else { return }
-        if event.isSuspending { macMicrophoneSession.stop(failure: .interrupted) }
+        if event.isSuspending {
+            pendingSystemWakeBluetoothRecovery = false
+            macMicrophoneSession.stop(failure: .interrupted)
+        }
         setBluetoothSystemSuspended(
             systemAudioSuspensionState.isSuspended,
             reason: event.rawValue
@@ -3584,6 +3592,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     "suspended=\(systemAudioSuspensionState.isSuspended)"
             )
             if !systemAudioSuspensionState.isSuspended {
+                pendingSystemWakeBluetoothRecovery = false
                 resumeBluetoothConnectionCyclesIfNeeded(reason: event.rawValue)
             }
             return
@@ -3611,7 +3620,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return
         }
         resumeVirtualAudioOutputIfNeeded(reason: "system_\(event.rawValue)")
-        if BluetoothWakeRecoveryPolicy.shouldForceReconnect(event: event, started: started) {
+        let shouldForceWakeReconnect = BluetoothWakeRecoveryPolicy.shouldForceReconnect(
+            event: event,
+            started: started
+        ) || pendingSystemWakeBluetoothRecovery
+        pendingSystemWakeBluetoothRecovery = false
+        if shouldForceWakeReconnect {
             recoverBluetoothVoiceLink(reason: "system_wake", trigger: .systemWake)
         } else if BluetoothWakeRecoveryPolicy.shouldRecoverVoiceLinkAfterResume(
             started: started,

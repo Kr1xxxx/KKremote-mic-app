@@ -452,6 +452,13 @@ struct BluetoothReconnectPolicy {
         return min(Self.maximumDelay, nominalDelay * jitterFactor)
     }
 
+    mutating func bypassCachedTarget(
+        at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
+        allowsCachedTargetRetrieval = false
+        nextCachedTargetProbeAt = uptime + Self.cachedTargetProbeInterval
+    }
+
     mutating func reset() {
         consecutiveFailureCount = 0
         allowsCachedTargetRetrieval = true

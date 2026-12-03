@@ -95,6 +95,10 @@ private final class XiaomiPeripheralDelegateProxy: NSObject, CBPeripheralDelegat
             error: error
         )
     }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        owner?.handlePeripheralReadyToWrite(peripheral: peripheral, generation: generation)
+    }
 }
 
 enum BluetoothBatteryPollingPolicy {
@@ -209,6 +213,7 @@ final class XiaomiBluetoothBridge: NSObject {
     private var subscribedUUIDs = Set<CBUUID>()
     private var reconnectWorkItem: DispatchWorkItem?
     private var connectionTimeoutWorkItem: DispatchWorkItem?
+    private var disconnectTimeoutWorkItem: DispatchWorkItem?
     private var initializationTimeoutWorkItem: DispatchWorkItem?
     private var scanTimeoutWorkItem: DispatchWorkItem?
     private var capabilitiesRequested = false
@@ -368,6 +373,8 @@ final class XiaomiBluetoothBridge: NSObject {
         if recovery.status == .ready { recovery.disconnected(at: ProcessInfo.processInfo.systemUptime) }
         recovery.finish(at: ProcessInfo.processInfo.systemUptime, cancelled: true)
         reconnectWorkItem?.cancel()
+        disconnectTimeoutWorkItem?.cancel()
+        disconnectTimeoutWorkItem = nil
         cancelScanTimeout()
         stopBatteryPolling(reason: "bridge_stopped")
         reconnectPolicy.reset()
@@ -461,6 +468,11 @@ final class XiaomiBluetoothBridge: NSObject {
                 // Duplicate manual requests cannot reset the active deadline.
                 return false
             }
+            if trigger == .automatic, lifecycle != .stopped {
+                // Do not abort an in-flight scan/handshake or a one-shot wake/voice episode
+                // because of an overlapping automatic resume notification.
+                return true
+            }
         }
         _ = systemSuspension.consumeConnectionCycleNeeded()
         reconnectWorkItem?.cancel()
@@ -468,8 +480,10 @@ final class XiaomiBluetoothBridge: NSObject {
         central?.stopScan()
         if let central, let peripheral, peripheral.state != .disconnected {
             requestedReconnectDelay = 0.1
-            lifecycle = .disconnecting(lifecycle.generation ?? generationCounter)
+            let disconnectGeneration = lifecycle.generation ?? generationCounter
+            lifecycle = .disconnecting(disconnectGeneration)
             state = .reconnecting
+            startDisconnectTimeout(generation: disconnectGeneration)
             central.cancelPeripheralConnection(peripheral)
             return true
         }
@@ -623,8 +637,10 @@ final class XiaomiBluetoothBridge: NSObject {
             armRecoveryDeadline()
             if let central, let peripheral {
                 requestedReconnectDelay = 0
-                lifecycle = .disconnecting(lifecycle.generation ?? generationCounter)
+                let disconnectGeneration = lifecycle.generation ?? generationCounter
+                lifecycle = .disconnecting(disconnectGeneration)
                 state = .reconnecting
+                startDisconnectTimeout(generation: disconnectGeneration)
                 central.cancelPeripheralConnection(peripheral)
             } else {
                 finishAttempt(reconnectAfter: 0)
@@ -748,6 +764,7 @@ final class XiaomiBluetoothBridge: NSObject {
             return false
         }
         cancelledMicrophoneOpenAt = nil
+        lastStopAt = nil
         microphoneOpened = true
         AppLogger.shared.write("ATVV MIC_OPEN host_request")
         return true
@@ -1044,6 +1061,8 @@ final class XiaomiBluetoothBridge: NSObject {
         cancelScanTimeout()
         connectionTimeoutWorkItem?.cancel()
         connectionTimeoutWorkItem = nil
+        disconnectTimeoutWorkItem?.cancel()
+        disconnectTimeoutWorkItem = nil
         initializationTimeoutWorkItem?.cancel()
         initializationTimeoutWorkItem = nil
         capabilitiesRequested = false
@@ -1080,6 +1099,7 @@ final class XiaomiBluetoothBridge: NSObject {
 
     private func startConnectionTimeout(generation: UInt64) {
         connectionTimeoutWorkItem?.cancel()
+        let timeout: TimeInterval = currentAttemptUsesCachedTarget ? 3.5 : 8
         let work = DispatchWorkItem { [weak self] in
             guard let self,
                   self.shouldRun,
@@ -1088,6 +1108,14 @@ final class XiaomiBluetoothBridge: NSObject {
                   self.lifecycle == .connecting(generation)
             else { return }
             AppLogger.shared.write("BLE CONNECT TIMEOUT operation_id=\(self.discoveryOperationID)")
+            if let central = self.central,
+               self.fallbackToDiscoveryAfterCachedTargetFailure(
+                   using: central,
+                   generation: generation,
+                   reason: "connect_timeout"
+               ) {
+                return
+            }
             self.state = .reconnecting
             if let central = self.central,
                let peripheral = self.peripheral,
@@ -1100,16 +1128,68 @@ final class XiaomiBluetoothBridge: NSObject {
             self.finishAttempt(reconnectAfter: delay)
         }
         connectionTimeoutWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
+    }
+
+    private func startDisconnectTimeout(generation: UInt64) {
+        disconnectTimeoutWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self,
+                  self.shouldRun,
+                  !self.systemSuspension.isSuspended,
+                  self.lifecycle == .disconnecting(generation)
+            else { return }
+            AppLogger.shared.write(
+                "BLE DISCONNECT TIMEOUT operation_id=\(self.discoveryOperationID) generation=\(generation)"
+            )
+            let delay = self.reconnectDelayAfterFailure(bypassCachedTarget: true)
+            self.finishAttempt(reconnectAfter: delay)
+        }
+        disconnectTimeoutWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    /// When a cached-target connect fails or times out, fall back to system-connected
+    /// peripherals and BLE scanning within the same recovery attempt so one-shot
+    /// assisted triggers (`.voiceKey`, `.systemWake`, `.manual`) are never stranded
+    /// on a stale CoreBluetooth cache entry.
+    private func fallbackToDiscoveryAfterCachedTargetFailure(
+        using central: CBCentralManager,
+        generation: UInt64,
+        reason: String
+    ) -> Bool {
+        guard shouldRun,
+              !systemSuspension.isSuspended,
+              self.central === central,
+              centralGeneration == generation,
+              central.state == .poweredOn,
+              currentAttemptUsesCachedTarget,
+              targetIdentifier != nil
+        else { return false }
+        if let peripheral = self.peripheral, peripheral.state != .disconnected {
+            central.cancelPeripheralConnection(peripheral)
+        }
+        reconnectPolicy.bypassCachedTarget(at: ProcessInfo.processInfo.systemUptime)
+        resetPeripheral()
+        lifecycle = .scanning(generation)
+        state = .scanning
+        AppLogger.shared.write(
+            "BLE DISCOVERY operation_id=\(discoveryOperationID) generation=\(generation) " +
+                "source=cached_target_fallback result=retrying reason=\(reason)"
+        )
+        discoverOrScan(using: central, generation: generation)
+        return true
     }
 
     private func resetSession() {
         audioDiagnostics?.discardPartial(bytes: accumulator.pending.count)
         audioDiagnostics?.stop(reason: "session_reset")
-        lastVoiceStopReason = nil
         if streaming {
+            lastVoiceStopReason = .remoteRelease
             streaming = false
             delegate?.bluetoothBridgeDidStopVoice(self)
+        } else {
+            lastVoiceStopReason = nil
         }
         microphoneOpened = false
         cancelledMicrophoneOpenAt = nil
@@ -1131,6 +1211,14 @@ final class XiaomiBluetoothBridge: NSObject {
             )
             return
         }
+        if let central, let generation = centralGeneration,
+           fallbackToDiscoveryAfterCachedTargetFailure(
+               using: central,
+               generation: generation,
+               reason: "initialization_failed"
+           ) {
+            return
+        }
         reconnectWorkItem?.cancel()
         state = .reconnecting
         let delay = nextAutomaticReconnectDelay(
@@ -1138,7 +1226,9 @@ final class XiaomiBluetoothBridge: NSObject {
         )
         if let central, let peripheral, peripheral.state != .disconnected {
             requestedReconnectDelay = delay
-            lifecycle = .disconnecting(lifecycle.generation ?? generationCounter)
+            let disconnectGeneration = lifecycle.generation ?? generationCounter
+            lifecycle = .disconnecting(disconnectGeneration)
+            startDisconnectTimeout(generation: disconnectGeneration)
             central.cancelPeripheralConnection(peripheral)
             return
         }
@@ -1257,9 +1347,12 @@ final class XiaomiBluetoothBridge: NSObject {
         else { return }
         guard !capabilitiesRequested else { return }
         let capabilitiesSubmission = submit(ATVVProtocol.getCapabilitiesV10)
-        // 写失败时保持可重试：订阅状态还有机会再次触发本函数；初始化超时仍是最终兜底。
+        // 写失败时保持在 `.discovering` 以便 `peripheralIsReady` 或后续订阅回调重试；
+        // 初始化超时仍是最终兜底。
         capabilitiesRequested = capabilitiesSubmission.isWritten
-        lifecycle = .awaitingCapabilities(generation)
+        if capabilitiesSubmission.isWritten {
+            lifecycle = .awaitingCapabilities(generation)
+        }
         state = .discovering
         AppLogger.shared.write(
             "ATVV CAPABILITIES requested written=\(capabilitiesSubmission.isWritten) "
@@ -1810,6 +1903,13 @@ extension XiaomiBluetoothBridge: CBCentralManagerDelegate {
         AppLogger.shared.write(
             "BLE CONNECT FAILED operation_id=\(discoveryOperationID) " + AppLogger.optionalErrorFields(error)
         )
+        if fallbackToDiscoveryAfterCachedTargetFailure(
+            using: central,
+            generation: generation,
+            reason: "connect_failed"
+        ) {
+            return
+        }
         let delay = reconnectDelayAfterFailure(
             bypassCachedTarget: currentAttemptUsesCachedTarget
         )
@@ -1862,6 +1962,16 @@ extension XiaomiBluetoothBridge: CBCentralManagerDelegate {
         AppLogger.shared.write(
             "BLE DISCONNECTED operation_id=\(discoveryOperationID) phase=\(lifecycle) " + AppLogger.optionalErrorFields(error)
         )
+        if shouldBypassCachedTarget,
+           let central,
+           let generation = centralGeneration,
+           fallbackToDiscoveryAfterCachedTargetFailure(
+               using: central,
+               generation: generation,
+               reason: "handshake_disconnected"
+           ) {
+            return
+        }
         let delay = reconnectDelayAfterFailure(
             bypassCachedTarget: shouldBypassCachedTarget || currentAttemptUsesCachedTarget
         )
@@ -1871,6 +1981,18 @@ extension XiaomiBluetoothBridge: CBCentralManagerDelegate {
 }
 
 extension XiaomiBluetoothBridge {
+    fileprivate func handlePeripheralReadyToWrite(
+        peripheral: CBPeripheral,
+        generation: UInt64
+    ) {
+        guard shouldRun,
+              !systemSuspension.isSuspended,
+              isCurrent(peripheral),
+              currentGeneration() == generation,
+              lifecycle.acceptsInitializationCallback(generation: generation)
+        else { return }
+        requestCapabilitiesIfPossible()
+    }
     fileprivate func handleDiscoveredServices(
         peripheral: CBPeripheral,
         generation: UInt64,
