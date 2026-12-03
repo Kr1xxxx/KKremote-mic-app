@@ -1503,7 +1503,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         membershipCompanionAccessCancellable = membershipFeature.$canUseCompanionConnections
             .removeDuplicates()
             .sink { [weak self] allowed in
-                if !allowed { self?.disablePhoneRemoteConnection() }
+                guard let self, !allowed else { return }
+                self.disablePhoneRemoteConnection()
+                self.disableWebRemoteConnection()
             }
         membershipAccountCancellable = membershipFeature.$accountDisplayName
             .removeDuplicates()

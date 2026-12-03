@@ -8585,6 +8585,17 @@ struct SettingsView: View {
                 AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=submitted result=awaiting_review")
                 return
             } else {
+                if source != "settings_panel" {
+                    let alert = NSAlert()
+                    alert.messageText = localization.text("configuration.import.restore_title")
+                    alert.informativeText = localization.text("configuration.import.restore_detail")
+                    alert.addButton(withTitle: localization.text("configuration.import.prompt"))
+                    alert.addButton(withTitle: localization.text("configuration.import.cancel"))
+                    guard alert.runModal() == .alertFirstButtonReturn else {
+                        AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=cancelled result=no_write")
+                        return
+                    }
+                }
                 try model.importConfiguration(from: data)
             }
             AppLogger.shared.write("CONFIGURATION IMPORT operation_id=\(operationID) phase=completed result=stored")

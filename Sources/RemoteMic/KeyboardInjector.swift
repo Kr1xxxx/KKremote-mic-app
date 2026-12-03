@@ -2436,7 +2436,9 @@ enum KeyboardInjector {
         ]
         candidates.append(contentsOf: (environment["PATH"] ?? "")
             .split(separator: ":")
-            .map { URL(fileURLWithPath: String($0), isDirectory: true).appendingPathComponent("cmux") })
+            .map(String.init)
+            .filter { $0.hasPrefix("/") }
+            .map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("cmux") })
         candidates.append(contentsOf: [
             URL(fileURLWithPath: "/opt/homebrew/bin/cmux"),
             URL(fileURLWithPath: "/usr/local/bin/cmux"),
@@ -2453,6 +2455,10 @@ enum KeyboardInjector {
         let process = Process()
         let standardOutput = Pipe()
         let completion = DispatchSemaphore(value: 0)
+        let readGroup = DispatchGroup()
+        let maxOutputBytes = 256 * 1_024
+        let outputLock = NSLock()
+        var collectedOutput = Data()
         process.executableURL = executableURL
         process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
@@ -2466,18 +2472,40 @@ enum KeyboardInjector {
             return CmuxCommandResult(terminationStatus: -1, standardOutput: Data(), timedOut: false)
         }
 
+        let readHandle = standardOutput.fileHandleForReading
+        readGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { readGroup.leave() }
+            while true {
+                let chunk = readHandle.availableData
+                if chunk.isEmpty { break }
+                outputLock.lock()
+                if collectedOutput.count < maxOutputBytes {
+                    let remaining = maxOutputBytes - collectedOutput.count
+                    collectedOutput.append(chunk.prefix(remaining))
+                }
+                outputLock.unlock()
+            }
+        }
+
         if completion.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             if completion.wait(timeout: .now() + .milliseconds(100)) == .timedOut, process.isRunning {
                 Darwin.kill(process.processIdentifier, SIGKILL)
                 _ = completion.wait(timeout: .now() + .milliseconds(100))
             }
+            try? readHandle.close()
+            _ = readGroup.wait(timeout: .now() + .milliseconds(100))
             return CmuxCommandResult(terminationStatus: -1, standardOutput: Data(), timedOut: true)
         }
 
+        _ = readGroup.wait(timeout: .now() + .milliseconds(250))
+        outputLock.lock()
+        let outputSnapshot = collectedOutput
+        outputLock.unlock()
         return CmuxCommandResult(
             terminationStatus: process.terminationStatus,
-            standardOutput: standardOutput.fileHandleForReading.readDataToEndOfFile(),
+            standardOutput: outputSnapshot,
             timedOut: false
         )
     }
