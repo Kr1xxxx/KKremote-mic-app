@@ -589,7 +589,7 @@ final class XiaomiBluetoothBridge: NSObject {
         let centralState = central.map { String($0.state.rawValue) } ?? "none"
         AppLogger.shared.write(
             "BLE RECOVERY phase=requested trigger=\(reason) recovery_trigger=\(trigger.rawValue) " +
-                "state=\(lifecycle.logName) lifecycle=\(String(describing: lifecycle)) " +
+                "state=\(lifecycle.logName) " +
                 "central_state=\(centralState) generation=\(generationCounter)"
         )
         if lifecycle.isReady {

@@ -278,6 +278,7 @@ private final class HCIServiceCoordinator {
     private let lock = NSLock()
     private let store = HCIConfigurationStore()
     private var leaseState = AppleRemoteHCILeaseState()
+    private var unsealedLeaseCount = 0
 
     func recoverAtStartup() {
         do {
@@ -296,6 +297,7 @@ private final class HCIServiceCoordinator {
         defer { lock.unlock() }
         do {
             try leaseState.acquire { try store.enable() }
+            unsealedLeaseCount += 1
             serviceLog("lease_acquired active_leases=\(leaseState.activeLeaseCount)")
             return true
         } catch {
@@ -307,11 +309,19 @@ private final class HCIServiceCoordinator {
         }
     }
 
-    func release() -> Bool {
+    func release(wasSealed: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         do {
             try leaseState.release { try store.restore() }
+            if !wasSealed, unsealedLeaseCount > 0 {
+                unsealedLeaseCount -= 1
+            }
+            if leaseState.activeLeaseCount == 0 {
+                unsealedLeaseCount = 0
+            } else if !wasSealed, unsealedLeaseCount == 0 {
+                try? store.sealAuthorizationRight()
+            }
             serviceLog("lease_released active_leases=\(leaseState.activeLeaseCount)")
             return true
         } catch {
@@ -327,8 +337,14 @@ private final class HCIServiceCoordinator {
         lock.lock()
         defer { lock.unlock() }
         guard leaseState.activeLeaseCount > 0 else { return false }
+        if unsealedLeaseCount > 1 {
+            unsealedLeaseCount -= 1
+            serviceLog("authorization_right phase=sealed result=deferred_for_concurrent_lease")
+            return true
+        }
         do {
             try store.sealAuthorizationRight()
+            unsealedLeaseCount = 0
             serviceLog("authorization_right phase=sealed result=restored")
             return true
         } catch {
@@ -365,6 +381,7 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
     private let coordinator: HCIServiceCoordinator
     private let lock = NSLock()
     private var hasLease = false
+    private var hasSealedLease = false
 
     init(coordinator: HCIServiceCoordinator) {
         self.coordinator = coordinator
@@ -387,6 +404,7 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
             return
         }
         hasLease = true
+        hasSealedLease = false
         reply(true, "ready")
     }
 
@@ -397,13 +415,19 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
 
     func sealAuthorizationRight(reply: @escaping (Bool, String) -> Void) {
         lock.lock()
-        let canSeal = hasLease
-        lock.unlock()
-        guard canSeal else {
+        guard hasLease else {
+            lock.unlock()
             reply(false, "configuration_not_prepared")
             return
         }
+        if hasSealedLease {
+            lock.unlock()
+            reply(true, "sealed")
+            return
+        }
         let sealed = coordinator.sealAuthorizationRight()
+        if sealed { hasSealedLease = true }
+        lock.unlock()
         reply(sealed, sealed ? "sealed" : "authorization_restore_failed")
     }
 
@@ -411,8 +435,11 @@ private final class HCIRequestHandler: NSObject, AppleRemoteHCIServiceProtocol {
         lock.lock()
         defer { lock.unlock() }
         guard hasLease else { return true }
-        let released = coordinator.release()
-        if released { hasLease = false }
+        let released = coordinator.release(wasSealed: hasSealedLease)
+        if released {
+            hasLease = false
+            hasSealedLease = false
+        }
         return released
     }
 }
