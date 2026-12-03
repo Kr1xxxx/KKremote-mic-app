@@ -2,6 +2,8 @@
 set -euo pipefail
 umask 077
 SCRIPT_ROOT="${0:A:h:h}"
+# All offline fixtures in this suite mock the canonical release repository.
+export GITHUB_REPOSITORY=HD838A/remote-mic-app
 
 # Subshells preserve each fixture's variables, traps and recoverable cleanup.
 test_ready_ci() (
