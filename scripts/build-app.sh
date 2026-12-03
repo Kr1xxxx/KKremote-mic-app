@@ -784,6 +784,28 @@ if [[ "$RELEASE_VARIANT" == "intel" ]]; then
   plutil -replace SUFeedURL -string "$RELEASE_FEED_URL" \
     "$APP_DIR/Contents/Info.plist"
 fi
+if [[ -n "${SAYALL_UPDATE_FEED_URL:-}" ]]; then
+  if ! print -r -- "$SAYALL_UPDATE_FEED_URL" | rg -q '^https://[^/?#]+/.+/(appcast|appcast-intel)\.xml$'; then
+    print -u2 "SAYALL_UPDATE_FEED_URL must be an HTTPS appcast XML URL"
+    exit 1
+  fi
+  plutil -replace SUFeedURL -string "$SAYALL_UPDATE_FEED_URL" \
+    "$APP_DIR/Contents/Info.plist"
+fi
+if [[ -n "${SAYALL_SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
+  SPARKLE_ED_KEY_SIZE="$(
+    print -rn -- "$SAYALL_SPARKLE_PUBLIC_ED_KEY" |
+      /usr/bin/base64 -D 2>/dev/null |
+      /usr/bin/wc -c |
+      /usr/bin/tr -d '[:space:]'
+  )" || SPARKLE_ED_KEY_SIZE=""
+  if [[ "$SPARKLE_ED_KEY_SIZE" != "32" ]]; then
+    print -u2 "SAYALL_SPARKLE_PUBLIC_ED_KEY must be a base64-encoded 32-byte Ed25519 public key"
+    exit 1
+  fi
+  plutil -replace SUPublicEDKey -string "$SAYALL_SPARKLE_PUBLIC_ED_KEY" \
+    "$APP_DIR/Contents/Info.plist"
+fi
 if [[ -n "${REMOTE_WEB_RELAY_URL:-}" ]]; then
   plutil -remove RemoteWebRelayURL "$APP_DIR/Contents/Info.plist" 2>/dev/null || true
   plutil -insert RemoteWebRelayURL -string "$REMOTE_WEB_RELAY_URL" \

@@ -37,25 +37,34 @@ struct UpdateFeedSelection {
         guard let stableFeedURLString,
               let components = URLComponents(string: stableFeedURLString),
               components.scheme == "https",
-              components.host == "download.sayall.app",
               components.port == nil,
               components.user == nil,
               components.password == nil,
               components.query == nil,
               components.fragment == nil,
               let url = components.url,
-              ["appcast.xml", "appcast-intel.xml"].contains(url.lastPathComponent),
-              components.path == "/mac/channels/stable/\(url.lastPathComponent)"
+              ["appcast.xml", "appcast-intel.xml"].contains(url.lastPathComponent)
         else { return nil }
-        return url
+        if components.host == "download.sayall.app",
+           components.path == "/mac/channels/stable/\(url.lastPathComponent)" {
+            return url
+        }
+        if components.host == "github.com",
+           components.path == "/Kr1xxxx/KKremote-mic-app/releases/latest/download/\(url.lastPathComponent)" {
+            return url
+        }
+        return nil
     }
 
     private var preReleaseFeedURL: URL? {
         guard let stableFeedURL,
               var components = URLComponents(url: stableFeedURL, resolvingAgainstBaseURL: false)
         else { return nil }
-        components.path = "/mac/channels/preview/\(stableFeedURL.lastPathComponent)"
-        return components.url
+        if components.host == "download.sayall.app" {
+            components.path = "/mac/channels/preview/\(stableFeedURL.lastPathComponent)"
+            return components.url
+        }
+        return stableFeedURL
     }
 }
 
