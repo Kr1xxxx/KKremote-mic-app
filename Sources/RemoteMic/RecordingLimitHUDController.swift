@@ -668,10 +668,13 @@ private struct RecordingLimitHUDView: View {
     let onFinishPositioning: @MainActor () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var isHoveringDone = false
 
     private var isDark: Bool { colorScheme == .dark }
+    private var palette: PopoverPalette { PopoverPalette(colorScheme: colorScheme) }
 
     var body: some View {
+        let pillShape = Capsule(style: .continuous)
         Group {
             switch mode {
             case let .countdown(remainingSeconds, _):
@@ -683,18 +686,26 @@ private struct RecordingLimitHUDView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(
-            Capsule(style: .continuous)
+            pillShape
                 .fill(backgroundColor)
         )
         .overlay(
-            Capsule(style: .continuous)
+            pillShape
                 .strokeBorder(borderColor, lineWidth: 1)
         )
+        .overlay(
+            pillShape
+                .inset(by: 1)
+                .strokeBorder(
+                    Color.white.opacity(isDark ? 0.06 : 0.65),
+                    lineWidth: 0.75
+                )
+        )
         .shadow(
-            color: Color.black.opacity(isDark ? 0.36 : 0.14),
-            radius: 10,
+            color: Color.black.opacity(isDark ? 0.42 : 0.12),
+            radius: 12,
             x: 0,
-            y: 4
+            y: 5
         )
         .padding(RecordingLimitHUDLayout.contentPadding)
         .fixedSize()
@@ -715,7 +726,7 @@ private struct RecordingLimitHUDView: View {
 
             Text(copy.title(forRemainingSeconds: remainingSeconds))
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(primaryTextColor)
+                .foregroundColor(palette.textPrimary)
                 .lineLimit(1)
 
             Text(copy.countdownBadge(remainingSeconds: remainingSeconds))
@@ -732,14 +743,20 @@ private struct RecordingLimitHUDView: View {
     }
 
     private var positioningContent: some View {
-        HStack(spacing: 10) {
+        let buttonFill: Color = {
+            if isDark {
+                return isHoveringDone ? Color(hex: 0x2B5FD6) : Color(hex: 0x336BE6)
+            }
+            return isHoveringDone ? Color(hex: 0x2355C8) : Color(hex: 0x2B62DE)
+        }()
+        return HStack(spacing: 10) {
             Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(positioningAccentColor)
 
             Text(copy.positioningPrompt)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(primaryTextColor)
+                .foregroundColor(palette.textPrimary)
                 .lineLimit(1)
 
             Button {
@@ -752,31 +769,27 @@ private struct RecordingLimitHUDView: View {
                     .padding(.vertical, 4)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(positioningAccentColor)
+                            .fill(buttonFill)
                     )
                     .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                isHoveringDone = hovering
+            }
         }
     }
 
     private var backgroundColor: Color {
-        isDark ? Color(hex: 0x1E2025).opacity(0.95) : Color(hex: 0xFFFFFF).opacity(0.96)
-    }
-
-    private var primaryTextColor: Color {
-        isDark ? Color(hex: 0xF3F4F6) : Color(hex: 0x18181B)
+        palette.cardBackground.opacity(isDark ? 0.96 : 0.98)
     }
 
     private var positioningAccentColor: Color {
-        isDark ? Color(hex: 0x3B82F6) : Color(hex: 0x2563EB)
+        palette.toggleAccentDot
     }
 
     private func countdownAccentColor(isCritical: Bool) -> Color {
-        if isCritical {
-            return isDark ? Color(hex: 0xEF4444) : Color(hex: 0xDC2626)
-        }
-        return isDark ? Color(hex: 0xF59E0B) : Color(hex: 0xD97706)
+        isCritical ? palette.statusRed : palette.statusAmber
     }
 
     private var borderColor: Color {
@@ -785,7 +798,7 @@ private struct RecordingLimitHUDView: View {
             return countdownAccentColor(isCritical: remainingSeconds <= 3)
                 .opacity(isDark ? 0.55 : 0.38)
         case .positioning:
-            return positioningAccentColor.opacity(isDark ? 0.6 : 0.42)
+            return palette.pillActiveBorder
         }
     }
 }

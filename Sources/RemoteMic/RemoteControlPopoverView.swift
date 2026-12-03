@@ -193,6 +193,20 @@ struct RemoteControlPopoverView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 ZStack {
+                    if viewModel.isStreaming {
+                        Circle()
+                            .stroke(
+                                palette.micBadgeActiveBackground.opacity(
+                                    colorScheme == .dark ? 0.36 : 0.24
+                                ),
+                                lineWidth: 3
+                            )
+                            .frame(
+                                width: PopoverMetrics.micBadgeSize + 4,
+                                height: PopoverMetrics.micBadgeSize + 4
+                            )
+                    }
+
                     Circle()
                         .fill(
                             viewModel.isStreaming
@@ -203,11 +217,29 @@ struct RemoteControlPopoverView: View {
                             width: PopoverMetrics.micBadgeSize,
                             height: PopoverMetrics.micBadgeSize
                         )
+                        .shadow(
+                            color: viewModel.isStreaming
+                                ? palette.micBadgeActiveBackground.opacity(
+                                    colorScheme == .dark ? 0.42 : 0.28
+                                )
+                                : Color.clear,
+                            radius: 6,
+                            x: 0,
+                            y: 2
+                        )
 
                     Image(systemName: "mic.fill")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundColor(palette.micBadgeForeground)
                 }
+                .frame(
+                    width: PopoverMetrics.micBadgeSize,
+                    height: PopoverMetrics.micBadgeSize
+                )
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: 0.18),
+                    value: viewModel.isStreaming
+                )
                 .overlay(alignment: .topTrailing) {
                     Circle()
                         .fill(heroBadgeDotColor(palette: palette))
@@ -289,6 +321,7 @@ struct RemoteControlPopoverView: View {
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(palette.heroBorder, lineWidth: 1))
+        .shadow(color: palette.cardShadow, radius: 2, x: 0, y: 1)
     }
 
     // MARK: - Section 1: Voice & Voice Key
@@ -303,20 +336,38 @@ struct RemoteControlPopoverView: View {
 
             switch viewModel.virtualMicBadgeState {
             case .ready:
-                Text(localization.text("popover.badge.virtual_mic_ready"))
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundColor(palette.textMuted)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(palette.statusGreen)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(localization.text("popover.badge.virtual_mic_ready"))
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(palette.textMuted)
+                }
             case .paused:
-                Text(localization.text("popover.badge.virtual_mic_paused"))
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundColor(palette.textMuted)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(palette.statusInactive)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(localization.text("popover.badge.virtual_mic_paused"))
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(palette.textMuted)
+                }
             case .missing:
                 Button(action: actions.openDoubaoSetup) {
-                    Text(localization.text("popover.badge.virtual_mic_missing"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(palette.statusAmber)
-                        .padding(.vertical, 1)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(palette.statusAmber)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(localization.text("popover.badge.virtual_mic_missing"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(palette.statusAmber)
+                    }
+                    .padding(.vertical, 1)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -765,12 +816,8 @@ struct RemoteControlPopoverView: View {
                     )
                     .font(.system(size: 12, weight: .medium))
                 }
-                .foregroundColor(palette.textSecondary)
-                .padding(.vertical, 3)
-                .padding(.horizontal, 4)
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PopoverFooterActionButtonStyle())
 
             Spacer(minLength: 8)
 

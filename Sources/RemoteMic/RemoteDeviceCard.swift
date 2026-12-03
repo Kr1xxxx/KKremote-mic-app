@@ -202,6 +202,9 @@ struct RemoteCardStatusSettlingPolicy {
 
 /// One fixed three-row card shared by mapping, current connections and connection history.
 struct RemoteDeviceCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovering = false
+
     let modelName: String
     let systemName: String
     let status: RemoteDeviceCardStatus
@@ -231,11 +234,33 @@ struct RemoteDeviceCard: View {
     let onConnect: () -> Void
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let cardShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let cardFill: Color = {
+            if selected {
+                return palette.pillActiveBackground
+            }
+            if isHovering {
+                return palette.pillHoverBackground
+            }
+            return palette.cardBackground
+        }()
+        let cardBorder: Color = {
+            if selected {
+                return palette.pillActiveBorder
+            }
+            if isHovering {
+                return palette.pillBorder
+            }
+            return palette.cardBorder
+        }()
+
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Button(action: onSelect) {
                     Text(modelName)
                         .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selected ? palette.pillActiveText : palette.textPrimary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -247,7 +272,7 @@ struct RemoteDeviceCard: View {
                 if let enableTitle {
                     Button(enableTitle, action: onEnable)
                         .buttonStyle(.borderless)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(palette.pillActiveText)
                         .disabled(actionsDisabled)
                         .fixedSize()
                 }
@@ -255,7 +280,7 @@ struct RemoteDeviceCard: View {
             .frame(height: 16)
             Text(systemName)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.textSecondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
                 .contentShape(Rectangle())
@@ -267,12 +292,12 @@ struct RemoteDeviceCard: View {
                     settlesTransientStatus: settlesTransientStatus,
                     onSelect: onSelect
                 )
-                if showsBattery { batteryLabel }
+                if showsBattery { batteryLabel(palette: palette) }
                 Spacer(minLength: 0)
                 if let voiceRecoveryTitle {
                     Button(voiceRecoveryTitle, action: onRecoverVoice)
                         .buttonStyle(.borderless)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(palette.pillActiveText)
                         .fixedSize()
                         .disabled(voiceRecoveryDisabled)
                         .help(voiceRecoveryHelp ?? voiceRecoveryTitle)
@@ -281,7 +306,7 @@ struct RemoteDeviceCard: View {
                 if let membershipTitle {
                     Button(membershipTitle, action: onMembership)
                         .buttonStyle(.borderless)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(palette.pillActiveText)
                         .fixedSize()
                 }
                 if let connectionTitle {
@@ -301,21 +326,31 @@ struct RemoteDeviceCard: View {
         .padding(.vertical, 8)
         .frame(width: SettingsPageBehavior.mappingRemoteCardWidth, height: SettingsPageBehavior.mappingRemoteCardHeight)
         .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(selected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.045))
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            cardShape
+                .fill(cardFill)
+                .shadow(color: palette.cardShadow, radius: 1.5, x: 0, y: 1)
+                .contentShape(cardShape)
                 .onTapGesture(perform: onSelect)
                 .accessibilityHidden(true)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(selected ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.18))
+            cardShape
+                .strokeBorder(cardBorder, lineWidth: selected ? 1.25 : 1)
                 .allowsHitTesting(false)
+        }
+        .onHover { hovering in
+            isHovering = hovering
         }
     }
 
-    private var batteryLabel: some View {
-        HStack(spacing: 4) {
+    private func batteryLabel(palette: PopoverPalette) -> some View {
+        let batteryTint: Color = {
+            guard let batteryLevel else { return palette.textSecondary }
+            if batteryLevel <= 10 { return palette.statusRed }
+            if batteryLevel <= 25 { return palette.statusAmber }
+            return palette.textSecondary
+        }()
+        return HStack(spacing: 4) {
             ZStack(alignment: .bottomTrailing) {
                 Image(systemName: batterySymbol).font(.system(size: 13, weight: .medium))
                     .contentShape(Rectangle())
@@ -323,17 +358,18 @@ struct RemoteDeviceCard: View {
                 if powerState == .charging || powerState == .externalPower {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(palette.statusGreen)
                         .padding(2)
-                        .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                        .background(palette.cardBackground, in: Circle())
                         .offset(x: 3, y: 3)
                 }
             }.frame(width: 20)
             Text(batteryLevel.map { "\($0)%" } ?? "—")
+                .monospacedDigit()
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onSelect)
         }
-        .foregroundStyle(batteryLevel.map { $0 <= 10 ? Color.red : $0 <= 25 ? .orange : .secondary } ?? Color.secondary)
+        .foregroundStyle(batteryTint)
     }
 
     private var batterySymbol: String {
@@ -349,6 +385,8 @@ struct RemoteDeviceCard: View {
 }
 
 private struct RemoteDeviceCardStatusReadout: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let observed: RemoteDeviceCardStatus
     let displayOverride: RemoteDeviceCardStatusDisplay?
     let settlesTransientStatus: Bool
@@ -381,16 +419,18 @@ private struct RemoteDeviceCardStatusReadout: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let statusColor = presentationColor(palette: palette)
+        HStack(spacing: 5) {
             if display.isVerifying {
-                Circle().fill(Color.secondary).frame(width: 4, height: 4)
+                Circle().fill(palette.statusInactive).frame(width: 5, height: 5)
             } else if display.status.isProgressing {
                 ProgressView().controlSize(.mini).scaleEffect(0.75).frame(width: 10, height: 12)
             } else {
-                Circle().fill(display.status.color).frame(width: 4, height: 4)
+                Circle().fill(statusColor).frame(width: 5, height: 5)
             }
             Text(LocalizedStringKey(presentedStatus.message.key))
-                .foregroundStyle(presentationColor)
+                .foregroundStyle(statusColor)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onSelect)
         }
@@ -408,8 +448,12 @@ private struct RemoteDeviceCardStatusReadout: View {
         display.isVerifying ? .connected : display.status
     }
 
-    private var presentationColor: Color {
-        display.isVerifying ? .secondary : display.status.color
+    private func presentationColor(palette: PopoverPalette) -> Color {
+        if display.isVerifying { return palette.textSecondary }
+        if display.status == .connected { return palette.statusGreen }
+        if display.status.isFailure { return palette.statusRed }
+        if display.status.isProgressing { return palette.statusAmber }
+        return palette.textSecondary
     }
 
     /// Updates the presented state and returns how long the caller must wait

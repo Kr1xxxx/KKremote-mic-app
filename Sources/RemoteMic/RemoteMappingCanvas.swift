@@ -118,6 +118,7 @@ enum RemoteMappingActionSource {
 
 struct RemoteMappingCanvas: View {
     @EnvironmentObject private var localization: LocalizationStore
+    @Environment(\.colorScheme) private var colorScheme
 
     @Binding var selectedButton: RemoteButton
     let activeButtons: Set<RemoteButton>
@@ -249,15 +250,31 @@ struct RemoteMappingCanvas: View {
     }
 
     private func mappingCard(_ button: RemoteButton) -> some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
         let selected = selectedButton == button
         let active = activeButtons.contains(button)
         let reserved = reservedButtons.contains(button)
+        let cardShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let slotShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let cardFill: Color = {
+            if active { return palette.statusAmber.opacity(colorScheme == .dark ? 0.18 : 0.14) }
+            if selected { return palette.pillActiveBackground }
+            return palette.cardBackground
+        }()
+        let cardBorder: Color = {
+            if active { return palette.statusAmber.opacity(0.68) }
+            if selected { return palette.pillActiveBorder }
+            return palette.cardBorder
+        }()
+
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: button.systemImage)
+                    .foregroundStyle(selected ? palette.pillActiveText : palette.iconSecondary)
                     .frame(width: 14)
                 Text(button.displayName(using: localization))
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(selected ? palette.pillActiveText : palette.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Button {
@@ -287,6 +304,7 @@ struct RemoteMappingCanvas: View {
             HStack(spacing: 4) {
                 ForEach(ButtonTrigger.allCases) { trigger in
                     let source = actionSource?(button, trigger)
+                    let isConfigured = actionConfigured?(button, trigger) == true
                     Button {
                         selectedButton = button
                         onEdit(button, trigger)
@@ -294,19 +312,19 @@ struct RemoteMappingCanvas: View {
                         VStack(spacing: 1) {
                             Text(trigger.displayName(using: localization))
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.textMuted)
                             HStack(spacing: 2) {
                                 if source == .inherited {
                                     Image(systemName: "link")
                                         .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(palette.textSecondary)
                                         .accessibilityLabel(
                                             Text(localization.text("button_mapping.binding.inherited"))
                                         )
                                 } else if source == .unavailable {
                                     Image(systemName: "exclamationmark.triangle.fill")
                                         .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(.orange)
+                                        .foregroundStyle(palette.statusAmber)
                                         .accessibilityLabel(
                                             Text(localization.text("button_mapping.binding.unavailable_short"))
                                         )
@@ -317,9 +335,9 @@ struct RemoteMappingCanvas: View {
                                         weight: trigger == .singleClick ? .semibold : .regular
                                     ))
                                     .foregroundStyle(
-                                        actionConfigured?(button, trigger) == true
-                                            ? Color.accentColor
-                                            : Color.secondary
+                                        isConfigured
+                                            ? palette.pillActiveText
+                                            : palette.textSecondary
                                     )
                                     .lineLimit(1)
                                     .truncationMode(.tail)
@@ -327,7 +345,16 @@ struct RemoteMappingCanvas: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(
+                            slotShape.fill(
+                                selected
+                                    ? palette.cardBackground.opacity(colorScheme == .dark ? 0.72 : 0.88)
+                                    : palette.pillBackground
+                            )
+                        )
+                        .overlay(
+                            slotShape.strokeBorder(palette.pillBorder.opacity(0.7), lineWidth: 0.75)
+                        )
                     }
                     .buttonStyle(.plain)
                     .help(actionHelp(button: button, trigger: trigger))
@@ -336,25 +363,16 @@ struct RemoteMappingCanvas: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(cardShape)
         .onTapGesture { selectedButton = button }
         .background(
-            active
-                ? Color.orange.opacity(0.12)
-                : selected
-                    ? Color.accentColor.opacity(0.10)
-                    : Color.primary.opacity(0.035),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            cardShape
+                .fill(cardFill)
+                .shadow(color: palette.cardShadow, radius: 1.5, x: 0, y: 1)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(
-                    active
-                        ? Color.orange.opacity(0.65)
-                        : selected
-                            ? Color.accentColor.opacity(0.45)
-                            : Color.secondary.opacity(0.15)
-                )
+            cardShape
+                .strokeBorder(cardBorder, lineWidth: (selected || active) ? 1.25 : 1)
         }
         .opacity(reserved ? 0.5 : 1)
         .allowsHitTesting(!reserved)
@@ -363,38 +381,61 @@ struct RemoteMappingCanvas: View {
     }
 
     private var voiceCard: some View {
-        Button(action: onVoiceSettings) {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let cardShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return Button(action: onVoiceSettings) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Image(systemName: "mic.fill")
+                        .foregroundStyle(voiceActive ? palette.statusAmber : palette.statusRed)
                         .frame(width: 14)
                     Text("button_mapping.voice_button.title")
                         .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
                     Spacer(minLength: 0)
                     Text("button_mapping.voice_button.fixed")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(voiceActive ? Color.orange : Color.secondary)
-                        .padding(.horizontal, 6)
+                        .foregroundStyle(voiceActive ? palette.statusAmber : palette.textSecondary)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(
-                            (voiceActive ? Color.orange : Color.secondary).opacity(0.12),
-                            in: Capsule()
+                            Capsule(style: .continuous)
+                                .fill(
+                                    voiceActive
+                                        ? palette.statusAmber.opacity(colorScheme == .dark ? 0.22 : 0.14)
+                                        : palette.pillBackground
+                                )
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    voiceActive ? palette.statusAmber.opacity(0.45) : palette.pillBorder,
+                                    lineWidth: 0.75
+                                )
                         )
                 }
                 Text("button_mapping.voice_button.detail")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.textSecondary)
                     .lineLimit(2)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
             .background(
-                voiceActive ? Color.orange.opacity(0.12) : Color.primary.opacity(0.035),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                cardShape
+                    .fill(
+                        voiceActive
+                            ? palette.statusAmber.opacity(colorScheme == .dark ? 0.18 : 0.14)
+                            : palette.cardBackground
+                    )
+                    .shadow(color: palette.cardShadow, radius: 1.5, x: 0, y: 1)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(voiceActive ? Color.orange.opacity(0.65) : Color.secondary.opacity(0.15))
+                cardShape
+                    .strokeBorder(
+                        voiceActive ? palette.statusAmber.opacity(0.68) : palette.cardBorder,
+                        lineWidth: voiceActive ? 1.25 : 1
+                    )
             }
             .accessibilityElement(children: .combine)
         }

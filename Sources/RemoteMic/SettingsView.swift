@@ -552,21 +552,25 @@ private struct MouseMoveDistanceEditor: View {
 
 private struct MouseHoldGuidance: View {
     @EnvironmentObject private var localization: LocalizationStore
+    @Environment(\.colorScheme) private var colorScheme
     let onSet: () -> Void
     let onKeep: () -> Void
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "hand.tap")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(palette.pillActiveText)
                 .frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 4) {
                 Text(localization.text("button_mapping.mouse_hold_guidance.title"))
                     .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
                 Text(localization.text("button_mapping.mouse_hold_guidance.detail"))
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
@@ -586,13 +590,9 @@ private struct MouseHoldGuidance: View {
             }
         }
         .padding(12)
-        .background(
-            Color.accentColor.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: 10)
-        )
+        .background(shape.fill(palette.pillActiveBackground.opacity(colorScheme == .dark ? 0.65 : 0.72)))
         .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.accentColor.opacity(0.14), lineWidth: 1)
+            shape.strokeBorder(palette.pillActiveBorder, lineWidth: 1)
         }
     }
 }
@@ -701,6 +701,7 @@ struct SettingsView: View {
     @ObservedObject private var updateInformation: UpdateInformationStore
     @EnvironmentObject private var localization: LocalizationStore
     @Environment(\.colorScheme) private var colorScheme
+    private var themePalette: PopoverPalette { PopoverPalette(colorScheme: colorScheme) }
 
     private let checkForUpdates: () -> Void
     private let refreshUpdateInformation: () -> Void
@@ -907,6 +908,7 @@ struct SettingsView: View {
             }
         }
         .background(Color(nsColor: .controlBackgroundColor).ignoresSafeArea())
+        .tint(palette.toggleAccentDot)
         .environment(\.locale, localization.locale)
         .environment(\.openURL, OpenURLAction { url in
             guard url == URL(string: "sayall://membership") else { return .systemAction }
@@ -1830,34 +1832,47 @@ struct SettingsView: View {
                     )
                     settings.restartOnboarding()
                 } label: {
+                    let palette = themePalette
                     HStack(spacing: 10) {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(palette.pillActiveText)
                             .frame(width: 28, height: 28)
                             .background(
-                                Color.accentColor.opacity(0.12),
+                                palette.pillActiveBackground,
                                 in: Circle()
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(palette.pillActiveBorder.opacity(0.65), lineWidth: 0.75)
                             )
                         VStack(alignment: .leading, spacing: 2) {
                             Text("connection.devices.new.title")
                                 .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.textPrimary)
                             Text("connection.devices.new.detail")
                                 .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.textMuted)
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
-                        isNewDeviceRowHovered ? Color.primary.opacity(0.045) : Color.clear,
+                        isNewDeviceRowHovered ? palette.pillHoverBackground : Color.clear,
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(
+                                isNewDeviceRowHovered ? palette.pillBorder.opacity(0.75) : Color.clear,
+                                lineWidth: 1
+                            )
                     )
                     .contentShape(Rectangle())
                 }
@@ -2105,15 +2120,21 @@ struct SettingsView: View {
                     .onHover { isHoveringMacMicrophoneButton = $0 }
                     .overlay(alignment: .bottom) {
                         if isHoveringMacMicrophoneButton {
+                            let palette = themePalette
+                            let tooltipShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
                             Text("audio.mac_microphone.help")
                                 .font(.system(size: 12))
-                                .foregroundStyle(Color.primary)
+                                .foregroundStyle(palette.textPrimary)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 6)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                .background(
+                                    tooltipShape
+                                        .fill(palette.cardBackground)
+                                        .shadow(color: palette.cardShadow, radius: 6, x: 0, y: 2)
+                                )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1)
+                                    tooltipShape
+                                        .strokeBorder(palette.cardBorder, lineWidth: 1)
                                 )
                                 .fixedSize()
                                 .offset(y: -34)
@@ -2992,15 +3013,16 @@ struct SettingsView: View {
         selected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let palette = themePalette
+        return Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                .foregroundStyle(selected ? palette.pillActiveText : palette.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(
-                    selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06),
+                    selected ? palette.pillActiveBackground : palette.pillBackground,
                     in: Capsule(style: .continuous)
                 )
                 .overlay {
@@ -3008,7 +3030,7 @@ struct SettingsView: View {
                     // 会被滚动容器在左边缘裁掉；`strokeBorder` 画在内侧，四条边才一样粗。
                     Capsule(style: .continuous)
                         .strokeBorder(
-                            selected ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.22),
+                            selected ? palette.pillActiveBorder : palette.pillBorder,
                             lineWidth: 1
                         )
                 }
@@ -3027,17 +3049,18 @@ struct SettingsView: View {
         help: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let palette = themePalette
+        return Button(action: action) {
             Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(Color.primary)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(palette.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Color.primary.opacity(0.06), in: Capsule(style: .continuous))
+                .background(palette.pillBackground, in: Capsule(style: .continuous))
                 .overlay {
                     Capsule(style: .continuous)
-                        .stroke(Color.secondary.opacity(0.32), lineWidth: 1)
+                        .strokeBorder(palette.pillBorder, lineWidth: 1)
                 }
                 .contentShape(Capsule(style: .continuous))
         }
@@ -3058,10 +3081,11 @@ struct SettingsView: View {
 
     /// 非会员页头入口：保留短按钮，旁边的一行说明告诉用户开通后能做什么。
     private var mappingProfileMembershipCTA: some View {
-        HStack(spacing: 8) {
+        let palette = themePalette
+        return HStack(spacing: 8) {
             Text(mappingMembershipHint)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.textSecondary)
                 .lineLimit(1)
 
             Button {
@@ -3079,7 +3103,7 @@ struct SettingsView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Color.accentColor, in: Capsule(style: .continuous))
+                .background(palette.toggleAccentDot, in: Capsule(style: .continuous))
                 .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
@@ -3092,6 +3116,7 @@ struct SettingsView: View {
 
     private func mappingMacroChoices(button: RemoteButton, trigger: ButtonTrigger,
                                      configured: ConfiguredButtonAction) -> some View {
+        let palette = themePalette
         let searchQuery = mappingMacroSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         let matchingActions = macroFeature.libraryActions.filter {
             searchQuery.isEmpty ||
@@ -3121,6 +3146,8 @@ struct SettingsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(visibleActions) { action in
+                        let isSelected = configured.action == .combinationAction && configured.macroID == action.id
+                        let cardShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                         Button {
                             var binding = configured
                             binding.action = .combinationAction
@@ -3130,24 +3157,36 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 8) {
                                     Image(systemName: "square.stack.3d.up")
+                                        .foregroundStyle(isSelected ? palette.pillActiveText : palette.iconSecondary)
                                     Text(action.name)
                                         .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(isSelected ? palette.pillActiveText : palette.textPrimary)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                     Spacer()
-                                    if configured.action == .combinationAction && configured.macroID == action.id {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(palette.pillActiveText)
                                     }
                                 }
                                 Text(String(format: localization.text("button_mapping.macro_step_count"), action.stepCount))
-                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(palette.textSecondary)
                             }
                             .padding(10)
                             .frame(width: 180, alignment: .leading)
                             .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                            .background(configured.action == .combinationAction && configured.macroID == action.id
-                                ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                        .background(
+                            cardShape.fill(isSelected ? palette.pillActiveBackground : palette.pillBackground)
+                        )
+                        .overlay(
+                            cardShape.strokeBorder(
+                                isSelected ? palette.pillActiveBorder : palette.pillBorder,
+                                lineWidth: 1
+                            )
+                        )
                     }
                 }
                 .padding(.horizontal, 2)
@@ -4100,40 +4139,42 @@ struct SettingsView: View {
     /// 它会塌成卡片高度，把分隔线和整页内容一起往上顶。横向空状态因此使用和三行设备卡
     /// 相同的固定尺寸并靠右排列；连接页的纵向说明没有这条页头对齐约束，继续保留原布局。
     private func remoteDeviceEmptyState(vertical: Bool) -> some View {
-        Group {
+        let palette = themePalette
+        let cardShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return Group {
             if vertical {
                 VStack(alignment: .leading, spacing: 8) {
                     Image(systemName: "appletvremote.gen4.fill")
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.iconSecondary)
 
                     Text(model.connectionStatusText(using: localization))
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.textSecondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
                 .background(
-                    Color.primary.opacity(0.045),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    cardShape
+                        .fill(palette.pillBackground)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.secondary.opacity(0.18))
+                    cardShape
+                        .strokeBorder(palette.pillBorder, lineWidth: 1)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "appletvremote.gen4.fill")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.iconSecondary)
 
                         Text(model.connectionStatusText(using: localization))
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.textSecondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .layoutPriority(1)
@@ -4157,12 +4198,13 @@ struct SettingsView: View {
                     alignment: .leading
                 )
                 .background(
-                    Color.primary.opacity(0.045),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    cardShape
+                        .fill(palette.cardBackground)
+                        .shadow(color: palette.cardShadow, radius: 1.5, x: 0, y: 1)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.secondary.opacity(0.18))
+                    cardShape
+                        .strokeBorder(palette.cardBorder, lineWidth: 1)
                 }
             }
         }
@@ -5043,11 +5085,16 @@ struct SettingsView: View {
                 .padding(10)
                 .padding(.bottom, canClearLongAction ? 22 : 0)
                 .frame(maxWidth: .infinity, minHeight: 108, maxHeight: .infinity, alignment: .topLeading)
-                .background(selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04),
-                            in: RoundedRectangle(cornerRadius: 8))
+                .background(
+                    selected ? themePalette.pillActiveBackground : themePalette.pillBackground,
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(selected ? Color.accentColor.opacity(0.55) : Color.clear)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            selected ? themePalette.pillActiveBorder : themePalette.pillBorder,
+                            lineWidth: selected ? 1.25 : 1
+                        )
                 }
             }
             .buttonStyle(.plain)
@@ -5060,7 +5107,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(themePalette.pillActiveText)
                 .disabled(profileUnsupported)
                 .padding(10)
             }
@@ -5069,6 +5116,7 @@ struct SettingsView: View {
     }
 
     private var mappingGestureTimingSection: some View {
+        let palette = themePalette
         let selectedModel = settings.selectedRemoteProfile?.model
         let selectedProfileID = settings.selectedRemoteProfileID
         let learningStatus = model.buttonGestureLearningStatus
@@ -5086,7 +5134,7 @@ struct SettingsView: View {
                         .font(.system(size: 20, weight: .bold))
                     Text("button_mapping.gesture.subtitle")
                         .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -5124,7 +5172,7 @@ struct SettingsView: View {
                             ? localization.text("button_mapping.timing_saved")
                             : localization.text("button_mapping.timing_save_hint"))
                             .font(.system(size: 12))
-                            .foregroundStyle(gestureTimingSaveConfirmed ? Color.green : Color.secondary)
+                            .foregroundStyle(gestureTimingSaveConfirmed ? palette.statusGreen : palette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("common.action.save") {
@@ -5132,13 +5180,17 @@ struct SettingsView: View {
                             settings.setButtonGestureTiming(gestureTimingDraft, for: selectedModel)
                             gestureTimingSaveConfirmed = true
                         }
-                        .buttonStyle(.borderedProminent)
+                        .compatibilityButtonStyle(.prominent)
                         .disabled(!availability.canSaveTiming || !gestureTimingDraft.isValid ||
                             (gestureTimingDraft == persistedTiming &&
                                 (model.buttonGestureLearningResult == nil || gestureTimingSaveConfirmed)))
                     }
                     .padding(10)
-                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+                    .background(palette.pillBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(palette.pillBorder, lineWidth: 1)
+                    )
                 }
 
                 // 不用 Divider 分隔：下面那块自带描边和底色的卡片已经说明了边界，
@@ -5153,11 +5205,11 @@ struct SettingsView: View {
                             matchesModel: learningMatchesModel
                         ))
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(palette.pillActiveText)
                     }
                     Text("button_mapping.learning.subtitle")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(alignment: .top, spacing: 8) {
@@ -5192,7 +5244,7 @@ struct SettingsView: View {
                             ? "button_mapping.learning.disconnected"
                             : "button_mapping.learning.unavailable"))
                             .font(.system(size: 12))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(palette.pillActiveText)
                     }
 
                     HStack(spacing: 8) {
@@ -5201,23 +5253,23 @@ struct SettingsView: View {
                             gestureTimingSaveConfirmed = false
                             _ = model.startButtonGestureLearning()
                         }
-                        .buttonStyle(.bordered)
+                        .compatibilityButtonStyle(.standard)
                         .disabled(!availability.canLearn ||
                             (!learningMatchesModel || learningStatus.step == .idle))
                         Button("button_mapping.learning.start") {
                             gestureTimingSaveConfirmed = false
                             _ = model.startButtonGestureLearning()
                         }
-                        .buttonStyle(.borderedProminent)
+                        .compatibilityButtonStyle(.prominent)
                         .disabled(!availability.canLearn ||
                             (learningMatchesModel && learningStatus.isActive))
                     }
                 }
                 .padding(12)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+                .background(palette.pillBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.secondary.opacity(0.16), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(palette.pillBorder, lineWidth: 1)
                 }
             }
         }
@@ -5264,23 +5316,30 @@ struct SettingsView: View {
         value: Int?,
         isCurrent: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let palette = themePalette
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(alignment: .leading, spacing: 4) {
             Text("\(number)/\(total) · \(localization.text(titleKey))")
                 .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isCurrent ? palette.pillActiveText : palette.textPrimary)
             Text(localization.text(detailKey))
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.textSecondary)
             Spacer(minLength: 2)
             Text(value.map { "\($0) ms" } ?? localization.text("button_mapping.learning.waiting"))
                 .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(value == nil ? Color.secondary : Color.primary)
+                .foregroundStyle(value == nil ? palette.textMuted : palette.textPrimary)
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .background(
+            shape.fill(isCurrent ? palette.pillActiveBackground : palette.cardBackground)
+        )
         .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(isCurrent ? Color.accentColor : Color.secondary.opacity(0.18), lineWidth: isCurrent ? 2 : 1)
+            shape.strokeBorder(
+                isCurrent ? palette.pillActiveBorder : palette.cardBorder,
+                lineWidth: isCurrent ? 1.5 : 1
+            )
         }
     }
 
@@ -5531,17 +5590,22 @@ struct SettingsView: View {
         systemImage: String,
         badge: String? = nil
     ) -> some View {
-        HStack(spacing: 7) {
+        let palette = themePalette
+        let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 7) {
             Image(systemName: systemImage)
-                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-            Text(title).lineLimit(1).truncationMode(.tail)
+                .foregroundStyle(isSelected ? palette.pillActiveText : palette.iconSecondary)
+            Text(title)
+                .foregroundStyle(isSelected ? palette.pillActiveText : palette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.tail)
             if let badge {
                 Text(badge)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(palette.pillActiveText)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    .background(palette.pillActiveBackground, in: Capsule())
             }
             Spacer(minLength: 0)
         }
@@ -5549,14 +5613,15 @@ struct SettingsView: View {
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
         .background(
-            isSelected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.045),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            rowShape.fill(isSelected ? palette.pillActiveBackground : palette.pillBackground)
         )
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isSelected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16))
+            rowShape.strokeBorder(
+                isSelected ? palette.pillActiveBorder : palette.pillBorder,
+                lineWidth: 1
+            )
         }
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(rowShape)
     }
 
     @ViewBuilder
@@ -5565,18 +5630,19 @@ struct SettingsView: View {
         trigger: ButtonTrigger,
         configured: ConfiguredButtonAction
     ) -> some View {
+        let palette = themePalette
         let target = ShortcutEditingTarget(button: button, trigger: trigger)
         let contextID = target.id
         VStack(alignment: .leading, spacing: 10) {
             Text("shortcut.editor.click_first_help")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.textSecondary)
 
             if shortcutCaptureTarget == target {
                 HStack(spacing: 10) {
                     Label("shortcut.editor.recording_prompt", systemImage: "keyboard.fill")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(palette.pillActiveText)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Spacer(minLength: 10)
@@ -5587,7 +5653,14 @@ struct SettingsView: View {
                     .compatibilityButtonStyle(.standard)
                 }
                 .padding(12)
-                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+                .background(
+                    palette.pillActiveBackground,
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(palette.pillActiveBorder, lineWidth: 1)
+                )
 
                 ShortcutCaptureView(
                     onCapture: { shortcut in
@@ -5622,13 +5695,20 @@ struct SettingsView: View {
                                 )
                         } icon: {
                             Image(systemName: configured.shortcut == nil ? "keyboard" : "keyboard.badge.checkmark")
-                                .foregroundStyle(configured.shortcut == nil ? Color.secondary : Color.green)
+                                .foregroundStyle(configured.shortcut == nil ? palette.iconSecondary : palette.statusGreen)
                         }
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(configured.shortcut == nil ? Color.secondary : Color.primary)
+                        .foregroundStyle(configured.shortcut == nil ? palette.textSecondary : palette.textPrimary)
                         .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                         .padding(.horizontal, 12)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                        .background(
+                            palette.cardBackground,
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(palette.cardBorder, lineWidth: 1)
+                        )
                         .help(configured.shortcut?.detailedDisplayName(using: localization) ?? "")
 
                         Button(configured.shortcut == nil ? "shortcut.action.record" : "shortcut.action.record_again") {
@@ -5660,7 +5740,11 @@ struct SettingsView: View {
             }
         }
         .padding(12)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.pillBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(palette.pillBorder, lineWidth: 1)
+        )
         .task(id: shortcutEditorNavigationID) {
             AppLogger.shared.write(
                 "BUTTON MAPPING operation_id=\(shortcutEditorNavigationID.uuidString) " +
@@ -5677,9 +5761,11 @@ struct SettingsView: View {
         trigger: ButtonTrigger,
         configured: ConfiguredButtonAction
     ) -> some View {
+        let palette = themePalette
         VStack(alignment: .leading, spacing: 10) {
             Text("custom_application.target")
                 .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
 
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 150), spacing: 8)],
@@ -5709,11 +5795,15 @@ struct SettingsView: View {
             if settings.customApplicationProfile(id: configured.applicationProfileID) == nil {
                 Text("custom_application.not_configured")
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(palette.pillActiveText)
             }
         }
         .padding(12)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.pillBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(palette.pillBorder, lineWidth: 1)
+        )
     }
 
     private func profileSelectionButton(
@@ -5721,11 +5811,14 @@ struct SettingsView: View {
         selected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let palette = themePalette
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "app")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? palette.pillActiveText : palette.iconSecondary)
                 Text(profile.displayName)
+                    .foregroundStyle(selected ? palette.pillActiveText : palette.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
@@ -5734,12 +5827,13 @@ struct SettingsView: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             .background(
-                selected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04),
-                in: RoundedRectangle(cornerRadius: 8)
+                shape.fill(selected ? palette.pillActiveBackground : palette.cardBackground)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(selected ? Color.accentColor.opacity(0.5) : Color.secondary.opacity(0.16))
+                shape.strokeBorder(
+                    selected ? palette.pillActiveBorder : palette.cardBorder,
+                    lineWidth: 1
+                )
             }
         }
         .buttonStyle(.plain)
@@ -6460,7 +6554,10 @@ struct SettingsView: View {
             }
             Spacer(minLength: 16)
             HStack(spacing: 8) {
+                let palette = themePalette
                 ForEach(appIconCatalog.options) { option in
+                    let isSelected = selectedIdentifier == option.id
+                    let optionShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                     Button {
                         settings.appIconIdentifier = option.id
                     } label: {
@@ -6468,35 +6565,29 @@ struct SettingsView: View {
                             Image(nsImage: option.image)
                                 .resizable()
                                 .frame(width: 38, height: 38)
-                            if selectedIdentifier == option.id {
+                            if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 13, weight: .semibold))
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, Color.accentColor)
-                                    .background(Circle().fill(.background))
+                                    .foregroundStyle(.white, palette.toggleAccentDot)
+                                    .background(Circle().fill(palette.cardBackground))
                             }
                         }
                         .padding(7)
                         .background(
-                            selectedIdentifier == option.id
-                                ? Color.accentColor.opacity(0.10)
-                                : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            optionShape.fill(isSelected ? palette.pillActiveBackground : palette.pillBackground)
                         )
                         .overlay {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(
-                                    selectedIdentifier == option.id
-                                        ? Color.accentColor.opacity(0.55)
-                                        : Color.secondary.opacity(0.18),
-                                    lineWidth: 1
-                                )
+                            optionShape.strokeBorder(
+                                isSelected ? palette.pillActiveBorder : palette.pillBorder,
+                                lineWidth: isSelected ? 1.25 : 1
+                            )
                         }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(LocalizedStringKey(option.titleKey)))
                     .accessibilityAddTraits(
-                        selectedIdentifier == option.id ? .isSelected : []
+                        isSelected ? .isSelected : []
                     )
                 }
             }
@@ -8057,6 +8148,8 @@ struct StatisticsCalendarDay: Identifiable {
 }
 
 private struct ProfileMetricCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let systemImage: String
     let title: String
     let value: String
@@ -8072,20 +8165,28 @@ private struct ProfileMetricCard: View {
     }
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let cardShape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.cardCornerRadius,
+            style: .continuous
+        )
+        let badgeShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(palette.pillActiveText)
                 .frame(width: 42, height: 42)
-                .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(badgeShape.fill(palette.pillActiveBackground))
+                .overlay(badgeShape.strokeBorder(palette.pillActiveBorder.opacity(0.65), lineWidth: 0.75))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.textSecondary)
                     .lineLimit(1)
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(value)
                         .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(palette.textPrimary)
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -8093,7 +8194,7 @@ private struct ProfileMetricCard: View {
                     if let unit, !unit.isEmpty {
                         Text(unit)
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(tint)
+                            .foregroundStyle(palette.pillActiveText)
                     }
                 }
             }
@@ -8101,10 +8202,14 @@ private struct ProfileMetricCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(
+            cardShape
+                .fill(palette.cardBackground)
+                .shadow(color: palette.cardShadow, radius: 1.5, x: 0, y: 1)
+        )
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.secondary.opacity(0.18))
+            cardShape
+                .strokeBorder(palette.cardBorder, lineWidth: 1)
         }
     }
 }
@@ -8149,6 +8254,8 @@ private struct StatisticsHeatmapLayout: Layout {
 }
 
 private struct StatisticsHeatmap: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let days: [StatisticsCalendarDay]
     @Binding var selectedDate: Date?
     let localization: LocalizationStore
@@ -8206,6 +8313,7 @@ private struct StatisticsHeatmap: View {
     }
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
         StatisticsHeatmapLayout(columns: max(1, days.count / 7)) {
             GeometryReader { proxy in
                 let columnCount = max(1, days.count / 7)
@@ -8218,7 +8326,7 @@ private struct StatisticsHeatmap: View {
                         ForEach(Array(weekdayLabels.enumerated()), id: \.offset) { _, label in
                             Text(label)
                                 .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.textMuted)
                                 .frame(width: weekdayLabelWidth, height: cellSize, alignment: .leading)
                         }
                     }
@@ -8231,7 +8339,7 @@ private struct StatisticsHeatmap: View {
                                     ForEach(Array(monthMarkers.enumerated()), id: \.offset) { _, marker in
                                         Text(marker.label)
                                             .font(.system(size: 12))
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(palette.textMuted)
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
                                             .frame(width: 36, alignment: .leading)
@@ -8249,17 +8357,27 @@ private struct StatisticsHeatmap: View {
                                             ForEach(0..<columnCount, id: \.self) { column in
                                                 let index = column * 7 + row
                                                 let day = days[index]
+                                                let isToday = day.date.map { calendar.isDateInToday($0) } ?? false
+                                                let isSelected = day.date.flatMap { d in
+                                                    selectedDate.map { calendar.isDate(d, inSameDayAs: $0) }
+                                                } ?? false
+                                                let cellShape = RoundedRectangle(cornerRadius: 3, style: .continuous)
                                                 Button {
                                                     guard let date = day.date else { return }
                                                     selectedDate = date
                                                 } label: {
-                                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                                        .fill(fillColor(for: day))
+                                                    cellShape
+                                                        .fill(fillColor(for: day, palette: palette))
                                                         .overlay {
-                                                            if let date = day.date,
-                                                               calendar.isDateInToday(date) {
-                                                                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                                                    .stroke(Color.accentColor, lineWidth: 1)
+                                                            if isSelected {
+                                                                cellShape
+                                                                    .strokeBorder(palette.textPrimary, lineWidth: 1.5)
+                                                            } else if isToday {
+                                                                cellShape
+                                                                    .strokeBorder(palette.pillActiveText, lineWidth: 1.25)
+                                                            } else if day.date != nil && day.intensity == 0 {
+                                                                cellShape
+                                                                    .strokeBorder(palette.pillBorder.opacity(0.65), lineWidth: 0.5)
                                                             }
                                                         }
                                                         .frame(width: cellSize, height: cellSize)
@@ -8299,10 +8417,10 @@ private struct StatisticsHeatmap: View {
         return "\(dateText(date))\n\(buttonLabel): \(day.buttonPressCount)\n\(voiceLabel): \(duration)"
     }
 
-    private func fillColor(for day: StatisticsCalendarDay) -> Color {
+    private func fillColor(for day: StatisticsCalendarDay, palette: PopoverPalette) -> Color {
         guard day.date != nil else { return .clear }
-        if day.intensity == 0 { return Color(nsColor: .separatorColor).opacity(0.28) }
-        return Color.accentColor.opacity(0.22 + day.intensity * 0.78)
+        if day.intensity == 0 { return palette.pillBackground }
+        return palette.toggleAccentDot.opacity(0.24 + day.intensity * 0.76)
     }
 
     private func dateText(_ date: Date) -> String {
@@ -8311,25 +8429,41 @@ private struct StatisticsHeatmap: View {
 }
 
 private struct UsageStatisticCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     let systemImage: String
     let title: String
     let value: String
     let tint: Color
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let cardShape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.cardCornerRadius,
+            style: .continuous
+        )
         HStack(spacing: 13) {
             Image(systemName: systemImage)
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: 44, height: 44)
-                .compatibilityTintedGlass(tint: tint.opacity(0.14), in: Circle())
+                .background(
+                    Circle()
+                        .fill(tint.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(tint.opacity(colorScheme == .dark ? 0.36 : 0.24), lineWidth: 0.75)
+                )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.textSecondary)
                 Text(value)
                     .font(.system(size: 21, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.textPrimary)
+                    .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -8338,9 +8472,14 @@ private struct UsageStatisticCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .compatibilityTintedGlass(
-            tint: tint.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .background(
+            cardShape
+                .fill(palette.cardBackground)
+                .shadow(color: palette.cardShadow, radius: 1.5, x: 0, y: 1)
+        )
+        .overlay(
+            cardShape
+                .strokeBorder(palette.cardBorder, lineWidth: 1)
         )
     }
 }

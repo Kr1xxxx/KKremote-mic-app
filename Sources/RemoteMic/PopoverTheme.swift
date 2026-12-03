@@ -150,7 +150,7 @@ struct PopoverPalette {
             pillBorder = Color(popoverHex: 0xE3E4E1)
             pillActiveBackground = Color(popoverHex: 0x4C82FB).opacity(0.14)
             pillActiveBorder = Color(popoverHex: 0x4C82FB).opacity(0.45)
-            pillActiveText = Color(popoverHex: 0x2F66E8)
+            pillActiveText = Color(popoverHex: 0x2457D6)
 
             footerBackground = Color(popoverHex: 0xF9F9F8)
             footerDivider = Color(popoverHex: 0xEAEAE8)
@@ -672,12 +672,12 @@ struct PopoverPillMenuLabel: View {
         }
         .padding(.horizontal, 9)
         .frame(minHeight: PopoverMetrics.pillMinHeight)
-        .background(shape.fill(isHovering ? palette.pillHoverBackground : palette.pillBackground))
+        .background(shape.fill((isEnabled && isHovering) ? palette.pillHoverBackground : palette.pillBackground))
         .overlay(shape.strokeBorder(palette.pillBorder, lineWidth: 1))
         .contentShape(shape)
         .opacity(isEnabled ? 1.0 : 0.45)
         .onHover { hovering in
-            isHovering = hovering
+            isHovering = isEnabled && hovering
         }
     }
 }
@@ -712,7 +712,7 @@ private struct PopoverIconButtonBody: View {
             if isActive {
                 return palette.pillActiveBackground
             }
-            if configuration.isPressed || isHovering {
+            if isEnabled && (configuration.isPressed || isHovering) {
                 return palette.pillHoverBackground
             }
             return Color.clear
@@ -727,7 +727,47 @@ private struct PopoverIconButtonBody: View {
             .contentShape(shape)
             .opacity(isEnabled ? 1.0 : 0.45)
             .onHover { hovering in
-                isHovering = hovering
+                isHovering = isEnabled && hovering
+            }
+    }
+}
+
+struct PopoverFooterActionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PopoverFooterActionButtonBody(configuration: configuration)
+    }
+}
+
+private struct PopoverFooterActionButtonBody: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    let configuration: ButtonStyleConfiguration
+
+    var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.pillCornerRadius,
+            style: .continuous
+        )
+        let isHighlighted = isEnabled && (configuration.isPressed || isHovering)
+
+        configuration.label
+            .foregroundColor(isHighlighted ? palette.textPrimary : palette.textSecondary)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 7)
+            .background(shape.fill(isHighlighted ? palette.pillHoverBackground : Color.clear))
+            .overlay(
+                shape.strokeBorder(
+                    isHighlighted ? palette.pillBorder.opacity(0.85) : Color.clear,
+                    lineWidth: 1
+                )
+            )
+            .contentShape(shape)
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .onHover { hovering in
+                isHovering = isEnabled && hovering
             }
     }
 }

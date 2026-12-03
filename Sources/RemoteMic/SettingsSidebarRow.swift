@@ -39,14 +39,41 @@ struct SettingsSidebarRow: View {
 }
 
 struct SettingsSidebarButton: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovering = false
-
     let title: Text
     let systemImage: String
     let isSelected: Bool
     let showsUpdateBadge: Bool
     let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            SettingsSidebarRow(
+                title: title,
+                systemImage: systemImage,
+                showsUpdateBadge: showsUpdateBadge
+            )
+        }
+        .buttonStyle(SettingsSidebarRowButtonStyle(isSelected: isSelected))
+    }
+}
+
+private struct SettingsSidebarRowButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        SettingsSidebarRowButtonBody(
+            configuration: configuration,
+            isSelected: isSelected
+        )
+    }
+}
+
+private struct SettingsSidebarRowButtonBody: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovering = false
+
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
 
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
@@ -56,38 +83,42 @@ struct SettingsSidebarButton: View {
         )
         let backgroundColor: Color = {
             if isSelected {
-                return palette.pillActiveBackground
+                return configuration.isPressed
+                    ? palette.pillActiveBorder.opacity(colorScheme == .dark ? 0.34 : 0.24)
+                    : palette.pillActiveBackground
             }
-            if isHovering {
+            if configuration.isPressed || isHovering {
                 return palette.pillHoverBackground
             }
             return Color.clear
         }()
-        let borderColor: Color = isSelected ? palette.pillActiveBorder : Color.clear
+        let borderColor: Color = {
+            if isSelected {
+                return palette.pillActiveBorder
+            }
+            if configuration.isPressed || isHovering {
+                return palette.pillBorder.opacity(0.75)
+            }
+            return Color.clear
+        }()
         let foregroundColor: Color = {
             if isSelected {
                 return palette.pillActiveText
             }
-            if isHovering {
+            if configuration.isPressed || isHovering {
                 return palette.textPrimary
             }
             return palette.textSecondary
         }()
 
-        Button(action: action) {
-            SettingsSidebarRow(
-                title: title,
-                systemImage: systemImage,
-                showsUpdateBadge: showsUpdateBadge
-            )
+        configuration.label
+            .foregroundStyle(foregroundColor)
             .background(shape.fill(backgroundColor))
             .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
             .padding(.vertical, 2)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(foregroundColor)
-        .onHover { hovering in
-            isHovering = hovering
-        }
+            .contentShape(shape)
+            .onHover { hovering in
+                isHovering = hovering
+            }
     }
 }

@@ -378,6 +378,7 @@ struct KeyboardShortcutPicker: View {
     let onSelect: (CustomKeyboardShortcut) -> Void
 
     @EnvironmentObject private var localization: LocalizationStore
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectionMode: SelectionMode = .presets
     @State private var selectedModifierFlagsRawValue: UInt = 0
 
@@ -492,6 +493,8 @@ struct KeyboardShortcutPicker: View {
 
     private func modifierButton(_ modifier: KeyboardShortcutModifier) -> some View {
         let selected = selectedModifierFlags.contains(modifier.eventFlag)
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return Button {
             var updated = selectedModifierFlags
             if selected {
@@ -504,14 +507,22 @@ struct KeyboardShortcutPicker: View {
             HStack(spacing: 7) {
                 Text(modifier.symbol)
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(selected ? palette.pillActiveText : palette.textPrimary)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 9)
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             .background(
-                selected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.045),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                shape
+                    .fill(selected ? palette.pillActiveBackground : palette.cardBackground)
+                    .shadow(color: palette.cardShadow, radius: 1, x: 0, y: 1)
             )
+            .overlay {
+                shape.strokeBorder(
+                    selected ? palette.pillActiveBorder : palette.cardBorder,
+                    lineWidth: selected ? 1.25 : 1
+                )
+            }
         }
         .buttonStyle(.plain)
         .help(modifier.displayName(using: localization))
@@ -539,26 +550,31 @@ struct KeyboardShortcutPicker: View {
     }
 
     private func standardKeyButton(_ key: StandardKeyboardKey) -> some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
         let candidate = key.shortcut(modifierFlags: selectedModifierFlags)
         let selected = shortcutMatches(candidate)
+        let keycapShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         return Button {
             onSelect(candidate)
         } label: {
             Text(key.visualLabel)
-                .font(.system(size: 12, weight: selected ? .semibold : .regular, design: .rounded))
+                .font(.system(size: 12, weight: selected ? .semibold : .medium, design: .rounded))
+                .foregroundStyle(selected ? palette.pillActiveText : palette.textPrimary)
                 .lineLimit(1)
                 .frame(
                     minWidth: max(34, 34 * key.widthUnits),
                     minHeight: 34
                 )
                 .background(
-                    selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.055),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    keycapShape
+                        .fill(selected ? palette.pillActiveBackground : palette.cardBackground)
+                        .shadow(color: palette.cardShadow, radius: 1, x: 0, y: 1)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(
-                            selected ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.18)
+                    keycapShape
+                        .strokeBorder(
+                            selected ? palette.pillActiveBorder : palette.cardBorder,
+                            lineWidth: selected ? 1.25 : 1
                         )
                 }
         }
@@ -611,18 +627,21 @@ struct KeyboardShortcutPicker: View {
         action: @escaping () -> Void,
         detail: (() -> String)? = nil
     ) -> some View {
-        Button(action: action) {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let cardShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? palette.pillActiveText : palette.iconSecondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? palette.pillActiveText : palette.textPrimary)
                         .lineLimit(1)
                     if !shortcutName.isEmpty {
                         Text(shortcutName)
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.textSecondary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -630,13 +649,15 @@ struct KeyboardShortcutPicker: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
             .background(
-                selected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.045),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                cardShape
+                    .fill(selected ? palette.pillActiveBackground : palette.cardBackground)
+                    .shadow(color: palette.cardShadow, radius: 1, x: 0, y: 1)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(
-                        selected ? Color.accentColor.opacity(0.55) : Color.secondary.opacity(0.16)
+                cardShape
+                    .strokeBorder(
+                        selected ? palette.pillActiveBorder : palette.cardBorder,
+                        lineWidth: selected ? 1.25 : 1
                     )
             }
         }

@@ -33,6 +33,7 @@ enum ConfigurationFileDropLoader {
 }
 
 struct ConfigurationFileDropOverlay: View {
+    @Environment(\.colorScheme) private var colorScheme
     let localization: LocalizationStore
 
     private var title: String {
@@ -44,28 +45,32 @@ struct ConfigurationFileDropOverlay: View {
     }
 
     var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: PopoverMetrics.outerCornerRadius, style: .continuous)
         ZStack {
-            Color.accentColor.opacity(0.10)
+            palette.toggleAccentDot.opacity(colorScheme == .dark ? 0.14 : 0.10)
                 .ignoresSafeArea()
             VStack(spacing: 9) {
                 Image(systemName: "arrow.down.doc.fill")
                     .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(palette.pillActiveText)
                 Text(verbatim: title)
                     .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
                 Text(verbatim: detail)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.textSecondary)
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 16)
+            .padding(.vertical, 18)
             .frame(maxWidth: 420)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(
+                shape.fill(palette.cardBackground.opacity(colorScheme == .dark ? 0.96 : 0.98))
+            )
             .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08))
+                shape.strokeBorder(palette.pillActiveBorder, lineWidth: 1.25)
             }
-            .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 18, y: 8)
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)

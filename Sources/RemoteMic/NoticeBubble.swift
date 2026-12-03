@@ -151,6 +151,8 @@ struct NoticeBubble: View {
     var closeAccessibilityLabel: String? = nil
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var isHoveringAction = false
+    @State private var isHoveringClose = false
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -169,7 +171,11 @@ struct NoticeBubble: View {
     private var closeColor: Color { Color(hex: palette.close) }
     private var accentColor: Color { Color(hex: palette.accent) }
     private var actionBackground: Color {
-        accentColor.opacity(isDark ? 0.16 : 0.13)
+        accentColor.opacity(
+            isHoveringAction
+                ? (isDark ? 0.24 : 0.20)
+                : (isDark ? 0.16 : 0.13)
+        )
     }
 
     var body: some View {
@@ -255,6 +261,9 @@ struct NoticeBubble: View {
                 )
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            isHoveringAction = hovering
+        }
     }
 
     private func secondaryActionButton(_ action: NoticeAction) -> some View {
@@ -277,11 +286,18 @@ struct NoticeBubble: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(closeColor)
+                    .foregroundStyle(isHoveringClose ? titleColor : closeColor)
                     .frame(width: 24, height: 24)
+                    .background(
+                        Circle()
+                            .fill(isHoveringClose ? accentColor.opacity(isDark ? 0.18 : 0.12) : Color.clear)
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                isHoveringClose = hovering
+            }
             // 设计稿：图标距上 / 右 13pt。24pt 命中区内再留 7pt，
             // 12pt 图标的上缘与右缘正好落在 13pt。
             .padding(.top, 7)
