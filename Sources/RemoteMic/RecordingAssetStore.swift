@@ -221,12 +221,8 @@ final class RecordingAssetStore {
 
     func mediaURL(for manifest: RecordingAssetManifest) throws -> URL {
         try queue.sync {
-            guard Self.isSafePathComponent(manifest.relativeMediaPath) else {
-                throw RecordingAssetStoreError.unsafePath
-            }
-            let url = rootDirectoryURL.appendingPathComponent(manifest.relativeMediaPath)
-            guard url.standardizedFileURL.path.hasPrefix(rootDirectoryURL.standardizedFileURL.path + "/"),
-                  fileManager.fileExists(atPath: url.path),
+            let url = try mediaURLWithoutQueue(manifest)
+            guard fileManager.fileExists(atPath: url.path),
                   !isSymbolicLink(url)
             else { throw RecordingAssetStoreError.missingAsset }
             return url
@@ -238,8 +234,7 @@ final class RecordingAssetStore {
     ) throws -> RecordingAssetIntegrityDiagnostics {
         try queue.sync {
             let url = try mediaURLWithoutQueue(manifest)
-            guard url.standardizedFileURL.path.hasPrefix(rootDirectoryURL.standardizedFileURL.path + "/"),
-                  fileManager.fileExists(atPath: url.path),
+            guard fileManager.fileExists(atPath: url.path),
                   !isSymbolicLink(url)
             else { throw RecordingAssetStoreError.missingAsset }
             let actualByteCount = try fileSize(of: url)
@@ -315,9 +310,10 @@ final class RecordingAssetStore {
                   manifest.schemaVersion == RecordingAssetManifest.currentSchemaVersion,
                   manifest.sessionID == sessionID,
                   manifest.localDateKey == dateDirectory.lastPathComponent,
-                  Self.isSafePathComponent(manifest.relativeMediaPath),
+                  Self.isSafeRelativeMediaPath(manifest.relativeMediaPath),
                   let mediaURL = try? mediaURLWithoutQueue(manifest),
-                  mediaURL.deletingLastPathComponent().standardizedFileURL == sessionDirectory.standardizedFileURL
+                  mediaURL.deletingLastPathComponent().resolvingSymlinksInPath()
+                    == sessionDirectory.resolvingSymlinksInPath()
             else { continue }
             if newest == nil || manifest.endedAt > newest!.manifest.endedAt {
                 newest = ManifestMatch(manifest: manifest, manifestURL: manifestURL,
@@ -328,8 +324,12 @@ final class RecordingAssetStore {
     }
 
     private func loadAllUnlocked() throws -> [RecordingAssetManifest] {
+        try findManifestsUnlocked().map(\.manifest)
+    }
+
+    private func findManifestsUnlocked() throws -> [ManifestMatch] {
         guard fileManager.fileExists(atPath: rootDirectoryURL.path) else { return [] }
-        var manifests: [RecordingAssetManifest] = []
+        var matches: [ManifestMatch] = []
         for dateDirectory in try directoryContents(at: rootDirectoryURL) {
             guard !isSymbolicLink(dateDirectory), isDirectory(dateDirectory),
                   Self.isLocalDateKey(dateDirectory.lastPathComponent)
@@ -343,31 +343,34 @@ final class RecordingAssetStore {
                       let manifest = try? load(at: manifestURL),
                       manifest.schemaVersion == RecordingAssetManifest.currentSchemaVersion,
                       manifest.localDateKey == dateDirectory.lastPathComponent,
-                      Self.isSafePathComponent(manifest.relativeMediaPath)
+                      Self.isSafeRelativeMediaPath(manifest.relativeMediaPath),
+                      let mediaURL = try? mediaURLWithoutQueue(manifest),
+                      mediaURL.deletingLastPathComponent().resolvingSymlinksInPath()
+                        == sessionDirectory.resolvingSymlinksInPath()
                 else { continue }
-                manifests.append(manifest)
+                matches.append(
+                    ManifestMatch(
+                        manifest: manifest,
+                        manifestURL: manifestURL,
+                        sessionDirectory: sessionDirectory
+                    )
+                )
             }
         }
-        return manifests.sorted { $0.endedAt > $1.endedAt }
-    }
-
-    private func findManifestsUnlocked() throws -> [ManifestMatch] {
-        try loadAllUnlocked().compactMap { manifest in
-            guard let url = try? mediaURLWithoutQueue(manifest) else { return nil }
-            let manifestURL = url.deletingLastPathComponent().appendingPathComponent("manifest.json")
-            return ManifestMatch(
-                manifest: manifest,
-                manifestURL: manifestURL,
-                sessionDirectory: url.deletingLastPathComponent()
-            )
-        }
+        return matches.sorted { $0.manifest.endedAt > $1.manifest.endedAt }
     }
 
     private func mediaURLWithoutQueue(_ manifest: RecordingAssetManifest) throws -> URL {
-        guard Self.isSafePathComponent(manifest.relativeMediaPath) else {
+        guard Self.isSafeRelativeMediaPath(manifest.relativeMediaPath) else {
             throw RecordingAssetStoreError.unsafePath
         }
-        return rootDirectoryURL.appendingPathComponent(manifest.relativeMediaPath)
+        let url = rootDirectoryURL.appendingPathComponent(manifest.relativeMediaPath)
+        let resolvedRoot = rootDirectoryURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedURL = url.resolvingSymlinksInPath().standardizedFileURL.path
+        guard resolvedURL.hasPrefix(resolvedRoot + "/") else {
+            throw RecordingAssetStoreError.unsafePath
+        }
+        return url
     }
 
     private func createDirectory(_ url: URL) throws {
@@ -450,8 +453,15 @@ final class RecordingAssetStore {
 
     private static func isSafePathComponent(_ value: String) -> Bool {
         guard !value.isEmpty, value != ".", value != ".." else { return false }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_/"))
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-_"))
         return value.unicodeScalars.allSatisfy(allowed.contains)
+    }
+
+    private static func isSafeRelativeMediaPath(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.hasPrefix("/"), !value.hasSuffix("/") else { return false }
+        let segments = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.isEmpty else { return false }
+        return segments.allSatisfy { isSafePathComponent(String($0)) }
     }
 
     private static func isSafePathComponent(_ value: String?) -> Bool {
@@ -589,6 +599,7 @@ final class RecordingAssetCoordinator {
     /// 因为清单里的 duration_ms 是墙上时间，不能反映音频内容长度。
     private var activeSampleCount = 0
     private var activeDisabledSamples = 0
+    private let pendingMetadataLock = NSLock()
     private var pendingApplicationMetadata: [UUID: (name: String, bundleIdentifier: String)] = [:]
 
     init(
@@ -628,10 +639,12 @@ final class RecordingAssetCoordinator {
             activeSampleCount = 0
             activeDisabledSamples = 0
             if let applicationMetadata {
+                pendingMetadataLock.lock()
                 pendingApplicationMetadata[sessionID] = (
                     name: applicationMetadata.applicationName,
                     bundleIdentifier: applicationMetadata.bundleIdentifier
                 )
+                pendingMetadataLock.unlock()
             }
             log("RECORDING ASSET started" + diagnosticContext(diagnosticOperationID))
         } catch {
@@ -658,11 +671,16 @@ final class RecordingAssetCoordinator {
         activeSession.writer.finish { [weak self] succeeded in
             guard let self else { return }
             guard succeeded else {
+                self.pendingMetadataLock.lock()
+                self.pendingApplicationMetadata.removeValue(forKey: activeSession.draft.sessionID)
+                self.pendingMetadataLock.unlock()
                 self.log("RECORDING ASSET finalize_failed reason=writer" + self.diagnosticContext(activeSession.diagnosticOperationID) + " " + activeSession.writer.diagnosticSummary + finishContext)
                 return
             }
             do {
+                self.pendingMetadataLock.lock()
                 let metadata = self.pendingApplicationMetadata.removeValue(forKey: activeSession.draft.sessionID)
+                self.pendingMetadataLock.unlock()
                 let manifest = try self.store.commit(
                     draft: activeSession.draft,
                     endedAt: endedAt,
@@ -700,7 +718,9 @@ final class RecordingAssetCoordinator {
         guard let activeSession else { return }
         self.activeSession = nil
         activeSampleCount = 0
+        pendingMetadataLock.lock()
         pendingApplicationMetadata.removeValue(forKey: activeSession.draft.sessionID)
+        pendingMetadataLock.unlock()
         let store = self.store
         let log = self.log
         let context = diagnosticContext(activeSession.diagnosticOperationID)
@@ -720,7 +740,9 @@ final class RecordingAssetCoordinator {
         bundleIdentifier: String
     ) {
         if activeSession?.draft.sessionID == sessionID {
+            pendingMetadataLock.lock()
             pendingApplicationMetadata[sessionID] = (applicationName, bundleIdentifier)
+            pendingMetadataLock.unlock()
         }
         do {
             try store.updateApplication(

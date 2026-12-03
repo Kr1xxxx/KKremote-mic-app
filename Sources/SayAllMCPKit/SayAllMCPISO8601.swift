@@ -1,12 +1,18 @@
 import Foundation
 
 enum SayAllMCPISO8601 {
+    private static let lock = NSLock()
+
     static func string(from date: Date) -> String {
-        fractionalFormatter.string(from: date)
+        lock.lock()
+        defer { lock.unlock() }
+        return fractionalFormatter.string(from: date)
     }
 
     static func date(from value: String) -> Date? {
-        fractionalFormatter.date(from: value) ?? standardFormatter.date(from: value)
+        lock.lock()
+        defer { lock.unlock() }
+        return fractionalFormatter.date(from: value) ?? standardFormatter.date(from: value)
     }
 
     static func configureEncoder(_ encoder: JSONEncoder) {

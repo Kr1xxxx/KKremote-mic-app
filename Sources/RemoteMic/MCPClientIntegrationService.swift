@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import SayAllMCPKit
 
@@ -89,6 +90,9 @@ struct MCPClientIntegrationService: @unchecked Sendable {
             try process.run()
             guard finished.wait(timeout: .now() + 15) == .success else {
                 process.terminate()
+                if finished.wait(timeout: .now() + 0.5) != .success, process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                }
                 return -1
             }
             return process.terminationStatus
@@ -358,11 +362,11 @@ struct MCPClientIntegrationService: @unchecked Sendable {
         try writePrivate(data, to: file)
     }
 
+    private static let maximumConfigFileBytes = 4 * 1024 * 1024
+
     private func readJSONObject(_ file: URL) throws -> [String: Any] {
-        guard fileManager.fileExists(atPath: file.path) else { return [:] }
-        try rejectSymbolicLink(file)
+        guard let data = try readBoundedRegularFile(file) else { return [:] }
         do {
-            let data = try Data(contentsOf: file)
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { throw MCPClientIntegrationError.invalidConfiguration }
             return object
@@ -374,9 +378,8 @@ struct MCPClientIntegrationService: @unchecked Sendable {
     }
 
     private func readTextIfPresent(_ file: URL) throws -> String? {
-        guard fileManager.fileExists(atPath: file.path) else { return nil }
-        try rejectSymbolicLink(file)
-        guard let text = String(data: try Data(contentsOf: file), encoding: .utf8) else {
+        guard let data = try readBoundedRegularFile(file) else { return nil }
+        guard let text = String(data: data, encoding: .utf8) else {
             throw MCPClientIntegrationError.invalidConfiguration
         }
         return text
@@ -384,22 +387,33 @@ struct MCPClientIntegrationService: @unchecked Sendable {
 
     private func writePrivate(_ data: Data, to file: URL) throws {
         do {
+            try rejectSymbolicLinkChain(file)
             let directory = file.deletingLastPathComponent()
             try fileManager.createDirectory(
                 at: directory,
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700]
             )
-            if fileManager.fileExists(atPath: file.path) {
-                try rejectSymbolicLink(file)
-                let backup = file.deletingLastPathComponent().appendingPathComponent(
+            try rejectSymbolicLinkChain(file)
+            if let existingData = try readBoundedRegularFile(file) {
+                let backup = directory.appendingPathComponent(
                     ".\(file.lastPathComponent).sayall-backup-\(UUID().uuidString)"
                 )
-                try fileManager.copyItem(at: file, to: backup)
-                try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+                try writeNewPrivateFile(existingData, to: backup)
             }
-            try data.write(to: file, options: .atomic)
-            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            let temporary = directory.appendingPathComponent(
+                ".\(file.lastPathComponent).sayall-tmp-\(UUID().uuidString)"
+            )
+            do {
+                try writeNewPrivateFile(data, to: temporary)
+                guard rename(temporary.path, file.path) == 0 else {
+                    try? fileManager.removeItem(at: temporary)
+                    throw MCPClientIntegrationError.writeFailed
+                }
+            } catch {
+                try? fileManager.removeItem(at: temporary)
+                throw error
+            }
         } catch let error as MCPClientIntegrationError {
             throw error
         } catch {
@@ -407,10 +421,89 @@ struct MCPClientIntegrationService: @unchecked Sendable {
         }
     }
 
-    private func rejectSymbolicLink(_ file: URL) throws {
-        let values = try file.resourceValues(forKeys: [.isSymbolicLinkKey])
-        guard values.isSymbolicLink != true else {
-            throw MCPClientIntegrationError.unsafeConfigurationPath
+    private func readBoundedRegularFile(_ file: URL) throws -> Data? {
+        try rejectSymbolicLinkChain(file)
+        let fd = open(file.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0 {
+            if errno == ENOENT { return nil }
+            if errno == ELOOP { throw MCPClientIntegrationError.unsafeConfigurationPath }
+            throw MCPClientIntegrationError.invalidConfiguration
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0,
+              st.st_size <= off_t(Self.maximumConfigFileBytes) else {
+            throw MCPClientIntegrationError.invalidConfiguration
+        }
+        var data = Data(capacity: Int(st.st_size))
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = read(fd, &buffer, buffer.count)
+            if count > 0 {
+                if data.count + count > Self.maximumConfigFileBytes {
+                    throw MCPClientIntegrationError.invalidConfiguration
+                }
+                data.append(contentsOf: buffer[0..<count])
+            } else if count == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                throw MCPClientIntegrationError.invalidConfiguration
+            }
+        }
+        return data
+    }
+
+    private func writeNewPrivateFile(_ data: Data, to file: URL) throws {
+        let fd = open(
+            file.path,
+            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+            mode_t(0o600)
+        )
+        guard fd >= 0 else {
+            if errno == ELOOP { throw MCPClientIntegrationError.unsafeConfigurationPath }
+            throw MCPClientIntegrationError.writeFailed
+        }
+        defer { close(fd) }
+        guard fchmod(fd, mode_t(0o600)) == 0 else {
+            throw MCPClientIntegrationError.writeFailed
+        }
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var remaining = raw.count
+            var offset = 0
+            while remaining > 0 {
+                let written = write(fd, base.advanced(by: offset), remaining)
+                if written > 0 {
+                    offset += written
+                    remaining -= written
+                } else if written < 0 && errno == EINTR {
+                    continue
+                } else {
+                    throw MCPClientIntegrationError.writeFailed
+                }
+            }
+        }
+    }
+
+    private func rejectSymbolicLinkChain(_ file: URL) throws {
+        let rootPath = homeDirectory.standardizedFileURL.path
+        let targetPath = file.standardizedFileURL.path
+        var current = file.standardizedFileURL
+        while true {
+            var st = stat()
+            if lstat(current.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK {
+                throw MCPClientIntegrationError.unsafeConfigurationPath
+            }
+            if current.path == rootPath || current.path == "/" || !targetPath.hasPrefix(rootPath + "/") {
+                break
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { break }
+            current = parent
         }
     }
 }
