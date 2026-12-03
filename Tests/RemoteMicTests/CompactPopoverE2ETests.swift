@@ -85,19 +85,6 @@ private func e2eMakeTempDirectory(_ label: String) throws -> URL {
     return url
 }
 
-private func e2eMakeIsolatedArchiveStores(
-    in tempRoot: URL
-) -> (transcripts: TranscriptArchiveStore, recordings: RecordingAssetStore) {
-    let transcriptStore = TranscriptArchiveStore(
-        rootDirectoryURL: tempRoot.appendingPathComponent("transcripts", isDirectory: true),
-        log: { _ in }
-    )
-    let recordingStore = RecordingAssetStore(
-        rootDirectoryURL: tempRoot.appendingPathComponent("recordings", isDirectory: true)
-    )
-    return (transcriptStore, recordingStore)
-}
-
 private func e2eMakeApprovedDiagnosticEvent(operationID: String) throws -> PublicDiagnosticEvent {
     let event = try #require(PublicDiagnosticEvent(
         operationID: operationID,
@@ -731,15 +718,14 @@ struct CompactPopoverE2ETests {
             let appProfile = CustomApplicationProfile(
                 displayName: "E2E Target App",
                 bundleIdentifier: "com.example.e2e-target",
-                applicationPath: "/Applications/E2E Target App.app",
-                focusStrategy: .none
+                applicationPath: "/Applications/E2E Target App.app"
             )
             scope.settings.addCustomApplicationProfile(appProfile)
 
             var dispatched: [(ButtonAction, UUID?)] = []
             let model = BridgeAppModel(
                 settings: scope.settings,
-                externalActionSender: { action, _, _, profile, _, completion in
+                externalActionSender: { action, _, _, profile, completion in
                     dispatched.append((action, profile?.id))
                     completion(true)
                     return true
@@ -925,46 +911,6 @@ struct CompactPopoverE2ETests {
         }
 
         // Area 6: Footprint / Memory / Logging / Idle Resource Optimizations (Features #10, #11, #12)
-
-        @Test @MainActor func t1_26_lazyArchiveLoadingDefersDiskReadUntilExplicitlyRequested() async throws {
-            let scope = try E2ETestScope("t1_26_lazy_archive")
-            defer { scope.tearDown() }
-            let tempRoot = try e2eMakeTempDirectory("t1_26_archives")
-            defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-            let stores = e2eMakeIsolatedArchiveStores(in: tempRoot)
-            let now = Date(timeIntervalSince1970: 1_767_268_800)
-            let seeded = TranscriptRecord(
-                sessionID: UUID(),
-                startedAt: now.addingTimeInterval(-3),
-                endedAt: now,
-                applicationName: "Notes",
-                bundleIdentifier: "com.apple.Notes",
-                source: .bluetoothRemote,
-                originalTranscript: "seeded lazy-load transcript"
-            )
-            try stores.transcripts.append(seeded)
-
-            let model = BridgeAppModel(
-                settings: scope.settings,
-                transcriptArchiveStore: stores.transcripts,
-                recordingAssetStore: stores.recordings
-            )
-
-            // Prove BridgeAppModel.init does NOT eagerly read disk
-            await Task.yield()
-            #expect(model.transcriptRecords.isEmpty)
-            #expect(model.recordingAssets.isEmpty)
-
-            // Explicit lazy load populates from isolated temp store with bounded polling
-            model.ensureTranscriptAndRecordingArchivesLoaded()
-            let deadline = Date().addingTimeInterval(2.0)
-            while model.transcriptRecords.isEmpty && Date() < deadline {
-                try await Task.sleep(nanoseconds: 10_000_000)
-            }
-            #expect(model.transcriptRecords == [seeded])
-            #expect(model.recordingAssets.isEmpty)
-        }
 
         @Test func t1_27_appLoggerPlaintextModeWritesAndFlushesDeterministically() throws {
             let dir = try e2eMakeTempDirectory("t1_27_logger")
@@ -2074,8 +2020,7 @@ struct CompactPopoverE2ETests {
             let appProfile = CustomApplicationProfile(
                 displayName: "Example Agent",
                 bundleIdentifier: "com.example.agent",
-                applicationPath: "/Applications/Example Agent.app",
-                focusStrategy: .none
+                applicationPath: "/Applications/Example Agent.app"
             )
             scope.settings.addCustomApplicationProfile(appProfile)
             scope.settings.setAction(.openCustomApplication, for: .ok)
@@ -2085,7 +2030,7 @@ struct CompactPopoverE2ETests {
             var executedActions: [(ButtonAction, UUID?)] = []
             let model = BridgeAppModel(
                 settings: scope.settings,
-                externalActionSender: { action, _, _, profile, _, completion in
+                externalActionSender: { action, _, _, profile, completion in
                     executedActions.append((action, profile?.id))
                     completion(true)
                     return true
@@ -2654,8 +2599,7 @@ struct CompactPopoverE2ETests {
             let appProfile = CustomApplicationProfile(
                 displayName: "Example Agent",
                 bundleIdentifier: "com.example.agent",
-                applicationPath: "/Applications/Example Agent.app",
-                focusStrategy: .none
+                applicationPath: "/Applications/Example Agent.app"
             )
             scope.settings.addCustomApplicationProfile(appProfile)
             scope.settings.setAction(.openCustomApplication, for: .ok)
@@ -2664,7 +2608,7 @@ struct CompactPopoverE2ETests {
             var dispatchedApps: [(ButtonAction, UUID?)] = []
             let model = BridgeAppModel(
                 settings: scope.settings,
-                externalActionSender: { action, _, _, profile, _, completion in
+                externalActionSender: { action, _, _, profile, completion in
                     dispatchedApps.append((action, profile?.id))
                     completion(true)
                     return true
@@ -2779,38 +2723,7 @@ struct CompactPopoverE2ETests {
             let tempDir = try e2eMakeTempDirectory("t4_05_footprint")
             defer { try? FileManager.default.removeItem(at: tempDir) }
 
-            // 1. Isolated lazy archive loading on BridgeAppModel (zero host disk pollution)
-            let stores = e2eMakeIsolatedArchiveStores(in: tempDir)
-            let seedTime = Date(timeIntervalSince1970: 1_767_268_800)
-            let seeded = TranscriptRecord(
-                sessionID: UUID(),
-                startedAt: seedTime.addingTimeInterval(-2),
-                endedAt: seedTime,
-                applicationName: "Notes",
-                bundleIdentifier: "com.apple.Notes",
-                source: .bluetoothRemote,
-                originalTranscript: "idle footprint seeded transcript"
-            )
-            try stores.transcripts.append(seeded)
-
-            let model = BridgeAppModel(
-                settings: scope.settings,
-                transcriptArchiveStore: stores.transcripts,
-                recordingAssetStore: stores.recordings
-            )
-            await Task.yield()
-            #expect(model.transcriptRecords.isEmpty)
-            #expect(model.recordingAssets.isEmpty)
-
-            model.ensureTranscriptAndRecordingArchivesLoaded()
-            let loadDeadline = Date().addingTimeInterval(2.0)
-            while model.transcriptRecords.isEmpty && Date() < loadDeadline {
-                try await Task.sleep(nanoseconds: 10_000_000)
-            }
-            #expect(model.transcriptRecords == [seeded])
-            #expect(model.recordingAssets.isEmpty)
-
-            // 2. Bounded plaintext AppLogger rotation
+            // 1. Bounded plaintext AppLogger rotation
             let logger = AppLogger(
                 logURL: tempDir.appendingPathComponent("runtime.rmlog"),
                 metadata: AppLogger.Metadata(processID: 10, version: "2.0.15", build: "491"),

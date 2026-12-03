@@ -359,8 +359,6 @@ final class AppSettings: ObservableObject {
         static let siriRemoteNeedsUserAction = "siriRemote.needsUserAction"
         static let chromecastEnabled = "chromecast.enabled"
         static let chromecastVoiceMode = "chromecast.voiceMode"
-        static let localTranscriptHistoryEnabled = "localTranscriptHistoryEnabled"
-        static let localOriginalAudioRecordingEnabled = "localOriginalAudioRecordingEnabled"
         static let continuousRecordingPowerBindingBackup = "continuousRecordingPowerBindingBackup"
         static let lastLaunchedBuild = "launch.lastLaunchedBuild"
         static let totalButtonPressCount = "usage.totalButtonPressCount"
@@ -890,24 +888,6 @@ final class AppSettings: ObservableObject {
     /// One-session notice for an existing Command mode normalized to Fn by Onboarding.
     @Published private(set) var pendingOnboardingVoiceKeyMigration: VoiceKeyMode? = nil
 
-    @Published var localTranscriptHistoryEnabled: Bool {
-        didSet {
-            defaults.set(
-                localTranscriptHistoryEnabled,
-                forKey: Keys.localTranscriptHistoryEnabled
-            )
-        }
-    }
-
-    @Published var localOriginalAudioRecordingEnabled: Bool {
-        didSet {
-            defaults.set(
-                localOriginalAudioRecordingEnabled,
-                forKey: Keys.localOriginalAudioRecordingEnabled
-            )
-        }
-    }
-
     @Published var masterControlEnabled: Bool {
         didSet {
             defaults.set(masterControlEnabled, forKey: Keys.masterControlEnabled)
@@ -1401,12 +1381,6 @@ final class AppSettings: ObservableObject {
         chromecastVoiceMode = ChromecastVoiceMode(
             rawValue: defaults.string(forKey: Keys.chromecastVoiceMode) ?? ""
         ) ?? .productDefault
-        localTranscriptHistoryEnabled = defaults.bool(
-            forKey: Keys.localTranscriptHistoryEnabled
-        )
-        localOriginalAudioRecordingEnabled = defaults.bool(
-            forKey: Keys.localOriginalAudioRecordingEnabled
-        )
         masterControlEnabled = defaults.object(forKey: Keys.masterControlEnabled) == nil
             ? true
             : defaults.bool(forKey: Keys.masterControlEnabled)
@@ -2043,11 +2017,7 @@ final class AppSettings: ObservableObject {
         guard let index = customApplicationProfiles.firstIndex(where: { $0.id == profile.id }) else {
             return
         }
-        let previous = customApplicationProfiles[index]
         customApplicationProfiles[index] = profile
-        if profile.accessibilityTarget != nil && profile.accessibilityTarget != previous.accessibilityTarget {
-            markPortableApplicationVerified(profile.id)
-        }
     }
 
     /// 移除一个 APP 档案。调用方必须先确认没有任何绑定指向它，
@@ -3595,7 +3565,6 @@ final class AppSettings: ObservableObject {
         var applications = configuration["customApplicationProfiles"] as? [[String: Any]] ?? []
         for index in applications.indices {
             applications[index]["applicationPath"] = ""
-            applications[index].removeValue(forKey: "accessibilityTarget")
             applications[index].removeValue(forKey: "scrollRegionTarget")
         }
         configuration["customApplicationProfiles"] = applications
@@ -3609,8 +3578,7 @@ final class AppSettings: ObservableObject {
             return profile
         }
         envelope["preferences"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences))
-        envelope["pendingApplications"] = customApplicationProfiles
-            .filter { $0.focusStrategy == .recordedAccessibility }.map { $0.id.uuidString }.sorted()
+        envelope["pendingApplications"] = [] as [String]
         if let supplement = envelope.removeValue(forKey: "supplement") as? String,
            let data = Data(base64Encoded: supplement) {
             envelope["commonPhrases"] = try JSONSerialization.jsonObject(with: data)
@@ -3660,8 +3628,7 @@ final class AppSettings: ObservableObject {
             case .rejected: throw AppConfigurationError.invalidValues
             case .usable, .notInstalledOnThisMac: break
             }
-            guard application.accessibilityTarget == nil, application.applicationPath.isEmpty,
-                  application.focusShortcut.map({ Self.validatedShortcut($0) == $0 }) ?? true
+            guard application.applicationPath.isEmpty
             else { throw AppConfigurationError.invalidValues }
         }
         guard configuration.interactionSettings?.isWellFormed ?? true else { throw AppConfigurationError.invalidValues }
@@ -3714,8 +3681,6 @@ final class AppSettings: ObservableObject {
             siriRemoteCursorFeedbackVisible: siriRemoteCursorFeedbackVisible,
             mouseCursorIndicatorEnabled: mouseCursorIndicatorEnabled,
             siriRemoteEnabled: siriRemoteEnabled, siriRemoteNeedsUserAction: siriRemoteNeedsUserAction,
-            localTranscriptHistoryEnabled: localTranscriptHistoryEnabled,
-            localOriginalAudioRecordingEnabled: localOriginalAudioRecordingEnabled,
             voiceTool: onboardingVoiceTool)
     }
 
@@ -3740,8 +3705,7 @@ final class AppSettings: ObservableObject {
     }
 
     func portableApplicationRequiresVerification(_ profile: CustomApplicationProfile) -> Bool {
-        profile.focusStrategy == .recordedAccessibility
-            && portablePendingApplications.contains(profile.id.uuidString)
+        portablePendingApplications.contains(profile.id.uuidString)
     }
 
     func markPortableApplicationVerified(_ id: UUID) {
@@ -3849,8 +3813,6 @@ final class AppSettings: ObservableObject {
             }
             siriRemoteEnabled = preferences.siriRemoteEnabled
             siriRemoteNeedsUserAction = preferences.siriRemoteNeedsUserAction
-            localTranscriptHistoryEnabled = preferences.localTranscriptHistoryEnabled
-            localOriginalAudioRecordingEnabled = preferences.localOriginalAudioRecordingEnabled
             if let voiceTool = preferences.voiceTool { onboardingVoiceTool = voiceTool }
         }
         if let supplement, try configurationSupplementSnapshot?() != supplement {
@@ -4167,11 +4129,6 @@ final class AppSettings: ObservableObject {
         else { return .rejected }
 
         var sanitized = profile
-        // Both focus paths are already nil-guarded at use, so clearing an untrusted detail
-        // degrades focus rather than losing the application.
-        sanitized.focusShortcut = profile.focusShortcut.flatMap(validatedShortcut)
-        sanitized.accessibilityTarget = profile.accessibilityTarget
-            .flatMap(validatedAccessibilityTarget)
         sanitized.scrollRegionTarget = profile.scrollRegionTarget
             .flatMap(validatedScrollRegionTarget)
 
@@ -4208,24 +4165,6 @@ final class AppSettings: ObservableObject {
         guard path.hasPrefix("/"), path.count <= maximumImportedPathLength else { return false }
         guard !path.split(separator: "/").contains("..") else { return false }
         return URL(fileURLWithPath: path).pathExtension.lowercased() == "app"
-    }
-
-    private static func validatedAccessibilityTarget(
-        _ target: AccessibilityFocusTarget
-    ) -> AccessibilityFocusTarget? {
-        let fields = [
-            target.role, target.identifier, target.title, target.description,
-            target.help, target.placeholder, target.context, target.windowTitle,
-        ]
-        guard fields.allSatisfy({ $0.count <= maximumImportedIdentifierLength }) else {
-            return nil
-        }
-        if let frame = target.normalizedFrame {
-            guard [frame.x, frame.y, frame.width, frame.height].allSatisfy(\.isFinite) else {
-                return nil
-            }
-        }
-        return target
     }
 
     private static func validatedScrollRegionTarget(

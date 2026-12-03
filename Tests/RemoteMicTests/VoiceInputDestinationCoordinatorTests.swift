@@ -167,8 +167,7 @@ struct VoiceInputDestinationCoordinatorTests {
         let profile = CustomApplicationProfile(
             displayName: "Example",
             bundleIdentifier: "com.example.custom",
-            applicationPath: "/Applications/Example.app",
-            focusStrategy: .recordedAccessibility
+            applicationPath: "/Applications/Example.app"
         )
 
         #expect(VoiceInputDestinationIntent.resolve(

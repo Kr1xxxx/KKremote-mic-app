@@ -69,13 +69,13 @@ final class MacroFeatureIntegration: ObservableObject {
         #if canImport(SayAllMacroRemoteMic)
         #if SAYALL_MACRO_HOST_SHORTCUTS
         feature = SayAllMacroRemoteMicFeature(localeIdentifier: localeIdentifier, inputFocuser: {
-            try await KeyboardInjector.focusFrontmostComposerForMacro()
+            false
         }, keyboardShortcutPerformer: {
             Self.performKeyboardShortcut(keyCode: $0, modifiers: $1, deviceModifierFlags: $2)
         }, diagnosticLogger: AppLogger.shared.write)
         #elseif SAYALL_MACRO_INPUT_FOCUS
         feature = SayAllMacroRemoteMicFeature(localeIdentifier: localeIdentifier, inputFocuser: {
-            try await KeyboardInjector.focusFrontmostComposerForMacro()
+            false
         }, diagnosticLogger: AppLogger.shared.write)
         #else
         feature = SayAllMacroRemoteMicFeature(localeIdentifier: localeIdentifier, diagnosticLogger: AppLogger.shared.write)
@@ -256,14 +256,16 @@ final class MacroFeatureIntegration: ObservableObject {
                 // editable so the user can explicitly replace it with the current version.
                 // Copy and display keep the pinned reference until the picker writes again.
                 editable = feature.savedMacroVersion(id: reference.macroID) != nil
-            case .shortcut, .focus:
-                // Shortcut and focus references are first-class, executable profile
+            case .shortcut:
+                // Shortcut references are first-class, executable profile
                 // bindings. Their text is resolved by the profile component, and the
                 // host can decode them into the same action model used by the editor.
                 // Only an unresolved reference is unavailable and clear-only.
                 guard let action = decodedProfileAction(binding) else { return .unavailable }
                 configured = action
                 editable = true
+            case .focus:
+                return .unavailable
             }
             return .explicit(.init(configured: configured, compact: text.text.compact,
                 detailed: text.text.detailed, isEditable: editable))
@@ -321,7 +323,7 @@ final class MacroFeatureIntegration: ObservableObject {
                 shortcut: CustomKeyboardShortcut(keyCode: shortcut.keyCode, modifierFlags: flags,
                     keyLabel: keyLabel))
         case .focus:
-            return .init(action: .focusInput, shortcut: nil)
+            return nil
         }
     }
     #endif
@@ -690,19 +692,7 @@ final class MacroFeatureIntegration: ObservableObject {
             return ConfiguredButtonAction(action: .customShortcut,
                 shortcut: CustomKeyboardShortcut(keyCode: shortcut.keyCode, modifierFlags: flags, keyLabel: keyLabel))
         case .focus:
-            // Focus targets live in the private component. Reuse its display resolution so a
-            // deleted focus profile falls back instead of silently focusing an unrelated target.
-            #if canImport(SayAllButtonProfiles) && SAYALL_BUTTON_PROFILE_AUTOSAVE
-            if let profileID = profile ?? buttonProfilesFeature.activeProfileID(for: device),
-               case .unavailable = buttonProfilesFeature.displayBinding(
-                   profile: profileID,
-                   button: button.rawValue,
-                   trigger: trigger.rawValue
-               ) {
-                return nil
-            }
-            #endif
-            return ConfiguredButtonAction(action: .focusInput, shortcut: nil)
+            return nil
         }
         #else
         return nil

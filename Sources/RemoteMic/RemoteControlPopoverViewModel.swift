@@ -53,7 +53,6 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         .returnKey,
         .commandReturn,
         .shiftReturn,
-        .focusInput,
         .playPause,
         .escape,
         .disabled,

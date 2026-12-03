@@ -8,8 +8,8 @@ struct SettingsNavigationShortcutTests {
 
     // MARK: - 固定身份映射
 
-    @Test func shortcutOrderHasExactlyNineEntries() {
-        #expect(SettingsPageBehavior.sidebarShortcutOrder.count == 9)
+    @Test func shortcutOrderHasExpectedEntries() {
+        #expect(SettingsPageBehavior.sidebarShortcutOrder.count == 7)
     }
 
     @Test func shortcutOrderUsesFixedIdentities() {
@@ -17,12 +17,10 @@ struct SettingsNavigationShortcutTests {
         // 位置映射会让同一个 ⌘N 静默指向别的页面。
         #expect(SettingsPageBehavior.sidebarShortcutOrder == [
             .mapping,
-            .applications,
             .macros,
             .buttonProfiles,
             .membership,
             .connection,
-            .transcripts,
             .about,
             .statistics,
         ])
@@ -54,8 +52,8 @@ struct SettingsNavigationShortcutTests {
         let store = SettingsNavigationStore()
         #expect(store.requestedSection == nil)
 
-        store.request(section: .transcripts)
-        #expect(store.requestedSection == .transcripts)
+        store.request(section: .statistics)
+        #expect(store.requestedSection == .statistics)
 
         store.consumeRequestedSection()
         #expect(store.requestedSection == nil)

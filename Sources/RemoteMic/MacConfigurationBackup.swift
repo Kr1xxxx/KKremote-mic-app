@@ -140,7 +140,5 @@ struct CompleteConfigurationPreferences: Codable {
     var mouseCursorIndicatorEnabled: Bool?
     var siriRemoteEnabled: Bool
     var siriRemoteNeedsUserAction: Bool
-    var localTranscriptHistoryEnabled: Bool
-    var localOriginalAudioRecordingEnabled: Bool
     var voiceTool: OnboardingVoiceTool?
 }

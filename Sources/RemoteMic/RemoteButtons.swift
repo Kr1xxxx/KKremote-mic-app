@@ -709,22 +709,6 @@ struct HoldableKey: Equatable {
     let flags: CGEventFlags
 }
 
-enum CustomApplicationFocusStrategy: String, Codable, CaseIterable, Identifiable {
-    case none
-    case keyboardShortcut
-    case recordedAccessibility
-
-    var id: String { rawValue }
-
-    func displayName(using localization: LocalizationStore) -> String {
-        switch self {
-        case .none: return localization.text("custom_application.focus.none")
-        case .keyboardShortcut: return localization.text("custom_application.focus.shortcut")
-        case .recordedAccessibility: return localization.text("custom_application.focus.recorded")
-        }
-    }
-}
-
 struct NormalizedAccessibilityFrame: Codable, Equatable {
     let x: Double
     let y: Double
@@ -732,28 +716,11 @@ struct NormalizedAccessibilityFrame: Codable, Equatable {
     let height: Double
 }
 
-struct AccessibilityFocusTarget: Codable, Equatable {
-    let role: String
-    let identifier: String
-    let title: String
-    let description: String
-    let help: String
-    let placeholder: String
-    let context: String
-    let windowTitle: String
-    let normalizedFrame: NormalizedAccessibilityFrame?
-}
-
 struct CustomApplicationProfile: Codable, Equatable, Identifiable {
     let id: UUID
     var displayName: String
     var bundleIdentifier: String
     var applicationPath: String
-    var focusStrategy: CustomApplicationFocusStrategy
-    var focusShortcut: CustomKeyboardShortcut?
-    var accessibilityTarget: AccessibilityFocusTarget?
-    /// Separate from `accessibilityTarget` on purpose: the scroll region is not
-    /// an input field (decision S17).
     var scrollRegionTarget: ScrollRegionTarget?
 
     init(
@@ -761,42 +728,27 @@ struct CustomApplicationProfile: Codable, Equatable, Identifiable {
         displayName: String,
         bundleIdentifier: String,
         applicationPath: String,
-        focusStrategy: CustomApplicationFocusStrategy = .none,
-        focusShortcut: CustomKeyboardShortcut? = nil,
-        accessibilityTarget: AccessibilityFocusTarget? = nil,
         scrollRegionTarget: ScrollRegionTarget? = nil
     ) {
         self.id = id
         self.displayName = displayName
         self.bundleIdentifier = bundleIdentifier
         self.applicationPath = applicationPath
-        self.focusStrategy = focusStrategy
-        self.focusShortcut = focusShortcut
-        self.accessibilityTarget = accessibilityTarget
         self.scrollRegionTarget = scrollRegionTarget
     }
 }
 
 enum CustomApplicationLaunchPlan: Equatable {
-    case open(focusAllowed: Bool)
+    case open
     case unavailable
 
     static func resolve(
         profile: CustomApplicationProfile?,
-        requiresVerification: Bool,
         applicationURL: URL?
     ) -> Self {
         guard profile != nil, applicationURL != nil else { return .unavailable }
-        // The portable-import marker protects the unverified focus target. It
-        // must not block opening the app; skip the automatic focus until the
-        // user verifies it.
-        return .open(focusAllowed: !requiresVerification)
+        return .open
     }
-}
-
-enum ApplicationFocusStrategy: Equatable {
-    case accessibilityComposer
-    case cmuxSurfaceAPI
 }
 
 enum PresetApplication: String, CaseIterable, Identifiable {
@@ -858,14 +810,6 @@ enum PresetApplication: String, CaseIterable, Identifiable {
         }
     }
 
-    var focusStrategy: ApplicationFocusStrategy? {
-        switch self {
-        case .codex, .workBuddy, .claude, .dimAgent: return .accessibilityComposer
-        case .cmux: return .cmuxSurfaceAPI
-        default: return nil
-        }
-    }
-
     static var installedBundleIdentifiers: Set<String> {
         var identifiers: Set<String> = [remoteMic.bundleIdentifier]
         identifiers.formUnion(allCases.compactMap { application in
@@ -873,44 +817,6 @@ enum PresetApplication: String, CaseIterable, Identifiable {
                 .map { _ in application.bundleIdentifier }
         })
         return identifiers
-    }
-}
-
-/// 随 App 发布的输入框记录：把已经在真机上验证过的结果内置，用户不需要自己学习。
-///
-/// 与 `ScrollRegionPreset` 平行但完全独立（decision S17）：这里只描述输入框，
-/// 命中后仍走 `focusRecordedAccessibilityTarget` 的记录匹配路径，不新增第二套匹配算法；
-/// 记录匹配失败时继续回退到 composer 启发式扫描，不会因为内置记录挡住原本能用的路径。
-enum AccessibilityFocusPreset {
-    struct Rule {
-        let bundleIdentifier: String
-        let target: AccessibilityFocusTarget
-    }
-
-    static let rules: [Rule] = [
-        Rule(
-            bundleIdentifier: PresetApplication.dimAgent.bundleIdentifier,
-            target: AccessibilityFocusTarget(
-                role: "AXTextArea",
-                identifier: "",
-                title: "",
-                description: "",
-                help: "",
-                placeholder: "",
-                context: "DimAgent",
-                windowTitle: "DimAgent",
-                normalizedFrame: NormalizedAccessibilityFrame(
-                    x: 0.2321285140562249,
-                    y: 0.792803970223325,
-                    width: 0.738152610441767,
-                    height: 0.07568238213399504
-                )
-            )
-        ),
-    ]
-
-    static func target(for bundleIdentifier: String) -> AccessibilityFocusTarget? {
-        rules.first { $0.bundleIdentifier == bundleIdentifier }?.target
     }
 }
 
@@ -1022,7 +928,6 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case nextCommandRight
     case customShortcut
     case combinationAction
-    case focusInput
     case openCustomApplication
     case toggleLongRecording
     case openCommonPhrases
@@ -1104,7 +1009,6 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .nextCommandRight: return localization.text("action.next_command_right")
         case .combinationAction: return localization.text("action.combination_action")
         case .customShortcut: return localization.text("action.custom_shortcut")
-        case .focusInput: return localization.text("action.focus_input")
         case .openCustomApplication: return localization.text("action.open_custom_application")
         case .openCommonPhrases: return localization.text("action.open_common_phrases")
         case .toggleLongRecording: return localization.text("action.toggle_long_recording")
@@ -1289,8 +1193,6 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
             return .mouse
         case .customShortcut:
             return .customShortcuts
-        case .focusInput:
-            return .custom
         case .combinationAction:
             return .combinations
         case .openCommonPhrases:
@@ -1307,7 +1209,6 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     var allowsRepeat: Bool {
         ![
             .customShortcut,
-            .focusInput,
             // 到边缘是一次性跳转，按住连发没有意义（PRODUCT_SPEC）。
             .scrollToTop,
             .scrollToBottom,

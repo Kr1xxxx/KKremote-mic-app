@@ -12,21 +12,7 @@ struct CustomApplicationProfileLifecycleTests {
         CustomApplicationProfile(
             displayName: "文本编辑",
             bundleIdentifier: textEditBundleID,
-            applicationPath: "/System/Applications/TextEdit.app",
-            focusStrategy: .recordedAccessibility,
-            accessibilityTarget: AccessibilityFocusTarget(
-                role: "AXTextArea",
-                identifier: "First Text View",
-                title: "",
-                description: "",
-                help: "",
-                placeholder: "",
-                context: "_NS:8 _NS:34",
-                windowTitle: "未命名",
-                normalizedFrame: NormalizedAccessibilityFrame(
-                    x: 0.43, y: 0.0, width: 0.57, height: 0.96
-                )
-            )
+            applicationPath: "/System/Applications/TextEdit.app"
         )
     }
 
@@ -91,14 +77,5 @@ struct CustomApplicationProfileLifecycleTests {
         settings.removeCustomApplicationProfile(id: UUID())
 
         #expect(settings.customApplicationProfiles.map(\.id) == [textEdit.id])
-    }
-
-    /// 学到的输入框只保留结构性描述，不保存输入内容。这条是硬边界，删掉实现前先改规范。
-    @Test func recordedTargetKeepsStructureOnly() throws {
-        let textEdit = Self.textEditProfile()
-        let target = try #require(textEdit.accessibilityTarget)
-        #expect(target.role == "AXTextArea")
-        #expect((target.normalizedFrame?.width ?? 0) > 0)
-        #expect(textEdit.focusShortcut == nil)
     }
 }

@@ -33,7 +33,6 @@ fi
 APP="${1:-$RELEASE_OUTPUT_DIR/SayAll.app}"
 PLIST="$APP/Contents/Info.plist"
 BINARY="$APP/Contents/MacOS/RemoteMic"
-MCP_HELPER="$APP/Contents/Helpers/SayAllMCP"
 APPLE_REMOTE_AUDIO_HELPER="$APP/Contents/Helpers/SayAllAppleRemoteAudioCapture"
 APPLE_REMOTE_HCI_SERVICE="$APP/Contents/Helpers/SayAllAppleRemoteHCIService"
 APPLE_REMOTE_HCI_UPGRADE_SERVICE="$APP/Contents/Library/LaunchServices/com.hd838a.SayAll.AppleRemoteHCIService"
@@ -113,7 +112,6 @@ fi
 test -d "$APP"
 test -f "$PLIST"
 test -x "$BINARY"
-test -x "$MCP_HELPER"
 if /usr/bin/plutil -extract CFBundleIconName raw -o - "$PLIST" >/dev/null 2>&1; then
   print -u2 "App must not declare CFBundleIconName; use the legacy ICNS path"
   exit 1
@@ -532,7 +530,6 @@ if [[ "$REQUIRE_SAYALL_PRIVATE_ARTIFACT_PACKAGE" == "1" && \
 fi
 
 codesign --verify --deep --strict "$APP"
-codesign --verify --strict "$MCP_HELPER"
 if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
   codesign --verify --strict "$APPLE_REMOTE_AUDIO_HELPER"
   codesign --verify --strict "$APPLE_REMOTE_HCI_SERVICE"
@@ -563,7 +560,7 @@ if [[ "$REQUIRE_DEVELOPER_ID_SIGNING" == "1" ]]; then
   print -r -- "$SIGNATURE_DETAILS" | rg -q '^Authority=Developer ID Application:'
   print -r -- "$SIGNATURE_DETAILS" | rg -q "^TeamIdentifier=$EXPECTED_DEVELOPER_TEAM_ID$"
   print -r -- "$SIGNATURE_DETAILS" | rg -q '^CodeDirectory .*flags=.*runtime'
-  signed_components=("$MCP_HELPER")
+  signed_components=()
   if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
     signed_components+=(
       "$APPLE_REMOTE_AUDIO_HELPER"
@@ -587,7 +584,6 @@ if [[ "$REQUIRE_DEVELOPER_ID_SIGNING" == "1" ]]; then
   done
 fi
 file "$BINARY" | rg -q 'Mach-O 64-bit executable'
-file "$MCP_HELPER" | rg -q 'Mach-O 64-bit executable'
 if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
   file "$APPLE_REMOTE_AUDIO_HELPER" | rg -q 'Mach-O 64-bit executable'
   file "$APPLE_REMOTE_HCI_SERVICE" | rg -q 'Mach-O 64-bit executable'
@@ -595,14 +591,12 @@ if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
 fi
 ARCHS="$(lipo -archs "$BINARY")"
 test "$ARCHS" = "$RELEASE_ARCH"
-test "$(lipo -archs "$MCP_HELPER")" = "$RELEASE_ARCH"
 if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
   test "$(lipo -archs "$APPLE_REMOTE_AUDIO_HELPER")" = "$RELEASE_ARCH"
   test "$(lipo -archs "$APPLE_REMOTE_HCI_SERVICE")" = "$RELEASE_ARCH"
   test "$(lipo -archs "$OPUS_DYLIB")" = "$RELEASE_ARCH"
 fi
 xcrun vtool -show-build "$BINARY" | rg -Fq "minos $RELEASE_MIN_SYSTEM_VERSION"
-xcrun vtool -show-build "$MCP_HELPER" | rg -Fq "minos $RELEASE_MIN_SYSTEM_VERSION"
 if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
   autoload -Uz is-at-least
   embedded_component_minimum_is_supported() {
@@ -638,7 +632,7 @@ if [[ "$RELEASE_VARIANT" == "intel" ]]; then
   done
 fi
 
-EXPECTED_APP_FILES=$'Contents/Helpers/SayAllMCP\nContents/Info.plist\nContents/MacOS/RemoteMic\nContents/Resources/AppIcon.icns\nContents/Resources/COPYRIGHT.md\nContents/Resources/FirstInstallGuide.md\nContents/Resources/LICENSE.md\nContents/Resources/LOGO-LICENSE.md\nContents/Resources/RC001-remote-photo.png\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/StatusIconActiveTemplate.png\nContents/Resources/StatusIconActiveTemplate@2x.png\nContents/Resources/StatusIconTemplate.png\nContents/Resources/StatusIconTemplate@2x.png\nContents/Resources/TECHNICAL.md\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/TROUBLESHOOTING.md\nContents/_CodeSignature/CodeResources'
+EXPECTED_APP_FILES=$'Contents/Info.plist\nContents/MacOS/RemoteMic\nContents/Resources/AppIcon.icns\nContents/Resources/COPYRIGHT.md\nContents/Resources/FirstInstallGuide.md\nContents/Resources/LICENSE.md\nContents/Resources/LOGO-LICENSE.md\nContents/Resources/RC001-remote-photo.png\nContents/Resources/RC003-remote-photo.png\nContents/Resources/README.md\nContents/Resources/StatusIconActiveTemplate.png\nContents/Resources/StatusIconActiveTemplate@2x.png\nContents/Resources/StatusIconTemplate.png\nContents/Resources/StatusIconTemplate@2x.png\nContents/Resources/TECHNICAL.md\nContents/Resources/THIRD_PARTY_NOTICES.md\nContents/Resources/TROUBLESHOOTING.md\nContents/_CodeSignature/CodeResources'
 if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
   EXPECTED_APP_FILES=$'Contents/Frameworks/libopus.0.dylib\nContents/Helpers/SayAllAppleRemoteAudioCapture\nContents/Helpers/SayAllAppleRemoteHCIService\nContents/Library/LaunchServices/com.hd838a.SayAll.AppleRemoteHCIService\n'"$EXPECTED_APP_FILES"
 fi

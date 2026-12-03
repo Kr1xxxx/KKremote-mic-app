@@ -716,17 +716,6 @@ struct BluetoothVoiceTailDiagnostics {
     }
 }
 
-private enum RecordingPlaybackOperationError: Error {
-    case playerRejected
-}
-
-private enum RecordingPlaybackStage: String {
-    case resolveAsset = "resolve_asset"
-    case initializePlayer = "initialize_player"
-    case preparePlayer = "prepare_player"
-    case startPlayback = "start_playback"
-}
-
 private struct LocalTestRemoteSessionResponse: Decodable {
     let relayMode: String
     let sessionID: String
@@ -802,7 +791,7 @@ enum RecordingLimitCountdownPhase: Equatable, Sendable {
     }
 }
 
-final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDelegate, AVAudioPlayerDelegate {
+final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDelegate {
     private static let longRecordingOpenTimeout: TimeInterval = 5
     private static let longRecordingCloseTimeout: TimeInterval = 2
 
@@ -913,22 +902,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     @Published private(set) var voiceKeyCompatibilityWarning: VoiceKeyCompatibilityWarning?
     @Published private(set) var diagnosticUploadStatus = LocalizedMessage("diagnostics.upload.ready")
     @Published private(set) var isSendingDiagnosticLogs = false
-    @Published private(set) var transcriptRecords: [TranscriptRecord] = []
-    @Published private(set) var recordingAssets: [RecordingAssetManifest] = []
-    @Published private(set) var recordingPlaybackError: RecordingPlaybackFailure?
-    @Published private(set) var recordingPlaybackAssetID: UUID?
-    @Published private(set) var isRecordingPlaybackPlaying = false
 
-    private let transcriptArchiveStore: TranscriptArchiveStore
-    private let recordingAssetStore: RecordingAssetStore
-    private let transcriptArchiveOperationQueue = DispatchQueue(
-        label: "RemoteMic.transcriptArchive.operations",
-        qos: .utility
-    )
-    private let recordingPlaybackDiagnosticQueue = DispatchQueue(
-        label: "RemoteMic.recordingPlayback.diagnostics",
-        qos: .utility
-    )
     private let audioOutput = VirtualAudioOutput()
     private let diagnosticLogUploader: DiagnosticLogUploader
     private let externalActionSender: (
@@ -936,13 +910,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         CustomKeyboardShortcut?,
         Int?,
         CustomApplicationProfile?,
-        Bool,
         @escaping (Bool) -> Void
     ) -> Bool
     private var pendingMacroFeedback: PendingMacroFeedback?
     private var macroFeedbackByOperation: [String: PendingMacroFeedback] = [:]
     private let customApplicationURLResolver: (String) -> URL?
-    private var recordingPlayback: AVAudioPlayer?
 
     func isOnboardingControlSourceConnected(_ source: OnboardingControlSource) -> Bool {
         isOnboardingControlSourceConnected(source, xiaomiModel: nil)
@@ -1156,31 +1128,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         },
         logger: { AppLogger.shared.write($0) }
     )
-    private lazy var transcriptCaptureCoordinator = TranscriptCaptureCoordinator(
-        isEnabled: { [weak self] in
-            self?.settings.localTranscriptHistoryEnabled ?? false
-        },
-        onCapture: { [weak self] capture in
-            self?.archiveCapturedTranscript(capture)
-        }
-    )
     private lazy var voiceTargetActivityMonitor = VoiceTargetActivityMonitor(
         onInterruption: { [weak self] interruption in
             self?.handleVoiceTargetInterruption(interruption)
         },
         log: { AppLogger.shared.write($0) }
     )
-    private lazy var recordingAssetCoordinator = RecordingAssetCoordinator(
-        store: recordingAssetStore,
-        isEnabled: { [weak self] in
-            self?.settings.localOriginalAudioRecordingEnabled ?? false
-        },
-        onCommit: { [weak self] _ in
-            self?.refreshRecordingAssets()
-        }
-    )
-    private var transcriptHistoryToggleCancellable: AnyCancellable?
-    private var recordingToggleCancellable: AnyCancellable?
     private var preferredInputSourceSettingCancellable: AnyCancellable?
     private var membershipAccessCancellable: AnyCancellable?
     private var membershipCompanionAccessCancellable: AnyCancellable?
@@ -1197,7 +1150,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var pendingCommandVoiceAudioDiagnostic: ATVVAudioDiagnostics?
     private var pendingCommandVoiceAudio = CommandVoiceActivationAudioBuffer()
     private var voiceSessionStartedAt: Date?
-    private var voiceSessionID: UUID?
     private var voiceAudioDeliveryGeneration = 0
     private var voiceAudioDeliveryDiagnostic = VoiceAudioDeliveryDiagnostic()
     private var voiceSessionUsageSource: UsageEventSource?
@@ -1215,8 +1167,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var recordingLimitThresholdWorkItem: DispatchWorkItem?
     private var recordingLimitTickTimer: DispatchSourceTimer?
     private var recordingLimitCountdownStartedAt: Date?
-    private var hasLoadedTranscriptRecords = false
-    private var hasLoadedRecordingAssets = false
     private var loggedBluetoothVoiceAudioDeviceIdentifier: UUID?
     private var mobileVoiceLifecycle = MobileVoiceLifecycleState()
     private var pendingMobileVoiceStartSource: MobileVoiceSource?
@@ -1282,7 +1232,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var latestBluetoothAudioDiagnosticOperationID: UInt64?
     private var latestBluetoothAudioDiagnosticGeneration: Int?
     private var sharedBluetoothAudioDiagnosticGenerations: [Int] = []
-    private var transcriptDiagnosticOperations: [(sessionID: UUID, operationID: UInt64)] = []
     private var bluetoothVoiceTraceRoute = "none"
     private var bluetoothVoiceTailDiagnostics = BluetoothVoiceTailDiagnostics()
     private let hidEventSuppressor = KeyboardEventSuppressor()
@@ -1474,15 +1423,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         macroFeature: MacroFeatureIntegration = MacroFeatureIntegration(),
         membershipFeature: MembershipFeatureIntegration = MembershipFeatureIntegration(),
         loginItemService: LoginItemService = LoginItemService(),
-        transcriptArchiveStore: TranscriptArchiveStore = TranscriptArchiveStore(),
-        recordingAssetStore: RecordingAssetStore = RecordingAssetStore(),
         diagnosticLogUploader: DiagnosticLogUploader = .shared,
         externalActionSender: @escaping (
             ButtonAction,
             CustomKeyboardShortcut?,
             Int?,
             CustomApplicationProfile?,
-            Bool,
             @escaping (Bool) -> Void
         ) -> Bool = {
             KeyboardInjector.send(
@@ -1490,8 +1436,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 shortcut: $1,
                 mouseMoveDistance: $2,
                 applicationProfile: $3,
-                focusCustomApplication: $4,
-                completion: $5
+                completion: $4
             )
         },
         customApplicationURLResolver: @escaping (String) -> URL? = {
@@ -1504,8 +1449,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         self.macroFeature = macroFeature
         self.membershipFeature = membershipFeature
         self.loginItemService = loginItemService
-        self.transcriptArchiveStore = transcriptArchiveStore
-        self.recordingAssetStore = recordingAssetStore
         self.diagnosticLogUploader = diagnosticLogUploader
         self.externalActionSender = externalActionSender
         self.customApplicationURLResolver = customApplicationURLResolver
@@ -1989,27 +1932,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self?.receivePhoneAudio(samples, source: .web)
             }
         }
-        transcriptHistoryToggleCancellable = settings.$localTranscriptHistoryEnabled
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] isEnabled in
-                guard let self else { return }
-                if isEnabled || self.settings.localOriginalAudioRecordingEnabled {
-                    refreshTranscriptRecords()
-                } else {
-                    transcriptCaptureCoordinator.cancel()
-                }
-            }
-        recordingToggleCancellable = settings.$localOriginalAudioRecordingEnabled
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] isEnabled in
-                guard let self else { return }
-                if !isEnabled {
-                    self.recordingAssetCoordinator.cancel(reason: "feature_disabled")
-                }
-                self.refreshRecordingAssets()
-            }
         preferredInputSourceSettingCancellable = Publishers.CombineLatest(
             settings.$onboardingVoiceTool.removeDuplicates(),
             settings.$voiceKeyMode.removeDuplicates()
@@ -2098,9 +2020,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         macroFeature.stop()
         preferredInputSourceMonitor.stop()
         voiceTargetActivityMonitor.stop()
-        transcriptCaptureCoordinator.cancel()
-        recordingAssetCoordinator.cancel(reason: "app_stop")
-        stopRecordingPlayback()
         guard started else { return }
         started = false
         onboardingAudioPreparationActive = false
@@ -2237,276 +2156,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             self.screenParametersObserver = nil
         }
         AppLogger.shared.write("APP STOP")
-    }
-
-    func ensureTranscriptAndRecordingArchivesLoaded() {
-        if !hasLoadedTranscriptRecords {
-            refreshTranscriptRecords()
-        }
-        if !hasLoadedRecordingAssets {
-            refreshRecordingAssets()
-        }
-    }
-
-    func refreshTranscriptRecords() {
-        hasLoadedTranscriptRecords = true
-        transcriptArchiveOperationQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let records = try transcriptArchiveStore.loadAll()
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.transcriptRecords != records else { return }
-                    self.transcriptRecords = records
-                }
-            } catch {
-                AppLogger.shared.write(
-                    "TRANSCRIPT ARCHIVE load_failed reason=load_all " +
-                        AppLogger.errorFields(error)
-                )
-            }
-        }
-    }
-
-    func refreshRecordingAssets() {
-        hasLoadedRecordingAssets = true
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            do {
-                let assets = try self.recordingAssetStore.loadAll()
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.recordingAssets != assets else { return }
-                    self.recordingAssets = assets
-                }
-            } catch {
-                AppLogger.shared.write(
-                    "RECORDING ASSET load_failed reason=load_all " +
-                        AppLogger.errorFields(error)
-                )
-            }
-        }
-    }
-
-    func playRecording(_ asset: RecordingAssetManifest) {
-        recordingPlaybackError = nil
-        if recordingPlaybackAssetID == asset.id, let player = recordingPlayback {
-            if player.isPlaying {
-                player.pause()
-                isRecordingPlaybackPlaying = false
-                AppLogger.shared.write(
-                    "RECORDING ASSET playback_paused record_id=\(asset.id.uuidString)"
-                )
-            } else {
-                guard player.play() else {
-                    stopRecordingPlayback()
-                    recordingPlaybackError = .playerUnavailable
-                    AppLogger.shared.write(
-                        "RECORDING ASSET playback_resume_failed " +
-                            "record_id=\(asset.id.uuidString)"
-                    )
-                    return
-                }
-                isRecordingPlaybackPlaying = true
-                AppLogger.shared.write(
-                    "RECORDING ASSET playback_resumed record_id=\(asset.id.uuidString)"
-                )
-            }
-            return
-        }
-        var stage = RecordingPlaybackStage.resolveAsset
-        var prepareResult: Bool?
-        do {
-            let url = try recordingAssetStore.mediaURL(for: asset)
-            stopRecordingPlayback(reason: "superseded")
-            stage = .initializePlayer
-            recordingPlayback = try AVAudioPlayer(contentsOf: url)
-            recordingPlayback?.delegate = self
-            stage = .preparePlayer
-            prepareResult = recordingPlayback?.prepareToPlay()
-            recordingPlaybackAssetID = asset.id
-            stage = .startPlayback
-            guard recordingPlayback?.play() == true else {
-                throw RecordingPlaybackOperationError.playerRejected
-            }
-            isRecordingPlaybackPlaying = true
-        } catch {
-            let playerDurationMilliseconds = recordingPlayback.map {
-                Int(($0.duration * 1_000).rounded())
-            } ?? -1
-            let playerChannelCount = recordingPlayback?.numberOfChannels ?? -1
-            let playerSampleRate = recordingPlayback.map {
-                Int($0.format.sampleRate.rounded())
-            } ?? -1
-            stopRecordingPlayback()
-            let failure: RecordingPlaybackFailure = error is RecordingPlaybackOperationError
-                ? .playerUnavailable
-                : .classify(error)
-            recordingPlaybackError = failure
-            let failureFields = [
-                "RECORDING ASSET playback_failed",
-                "record_id=\(asset.id.uuidString)",
-                "session_id=\(asset.sessionID.uuidString)",
-                "application_key_present=\(asset.applicationKey != nil)",
-                "date=\(asset.localDateKey)",
-                "reason=\(failure.logReason)",
-                "stage=\(stage.rawValue)",
-                "source=\(asset.source.rawValue)",
-                "manifest_format_supported=\(asset.format == "m4a-aac")",
-                "manifest_bytes=\(asset.byteCount)",
-                "manifest_duration_ms=\(asset.durationMilliseconds)",
-                "prepare_result=\(prepareResult.map { String($0) } ?? "not_attempted")",
-                "player_duration_ms=\(playerDurationMilliseconds)",
-                "player_channels=\(playerChannelCount)",
-                "player_sample_rate_hz=\(playerSampleRate)",
-                AppLogger.errorFields(error)
-            ]
-            AppLogger.shared.write(failureFields.joined(separator: " "))
-            logRecordingPlaybackIntegrity(asset)
-        }
-    }
-
-    private func logRecordingPlaybackIntegrity(_ asset: RecordingAssetManifest) {
-        recordingPlaybackDiagnosticQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let diagnostics = try self.recordingAssetStore.integrityDiagnostics(for: asset)
-                AppLogger.shared.write(
-                    "RECORDING ASSET playback_integrity " +
-                        "record_id=\(asset.id.uuidString) " +
-                        "session_id=\(asset.sessionID.uuidString) " +
-                        "actual_bytes=\(diagnostics.actualByteCount) " +
-                        "byte_count_match=\(diagnostics.byteCountMatches) " +
-                        "sha256_match=\(diagnostics.sha256Matches)"
-                )
-            } catch {
-                AppLogger.shared.write(
-                    "RECORDING ASSET playback_integrity_failed " +
-                        "record_id=\(asset.id.uuidString) " +
-                        "session_id=\(asset.sessionID.uuidString) " +
-                        AppLogger.errorFields(error)
-                )
-            }
-        }
-    }
-
-    func clearRecordingPlaybackError() {
-        recordingPlaybackError = nil
-    }
-
-    func stopRecordingPlayback(reason: String = "user") {
-        let hadPlayback = recordingPlayback != nil || recordingPlaybackAssetID != nil
-        recordingPlayback?.stop()
-        recordingPlayback = nil
-        recordingPlaybackAssetID = nil
-        isRecordingPlaybackPlaying = false
-        if hadPlayback {
-            AppLogger.shared.write(
-                "RECORDING ASSET playback_stopped reason=\(reason)"
-            )
-        }
-    }
-
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, player === self.recordingPlayback else { return }
-            self.recordingPlayback = nil
-            self.recordingPlaybackAssetID = nil
-            self.isRecordingPlaybackPlaying = false
-            AppLogger.shared.write(
-                "RECORDING ASSET playback_finished success=\(flag)"
-            )
-        }
-    }
-
-    func exportRecording(_ asset: RecordingAssetManifest) {
-        guard let sourceURL = try? recordingAssetStore.mediaURL(for: asset) else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = LocalizedMessage(
-            "statistics.recordings.export_filename", arguments: [asset.localDateKey]
-        ).text(using: LocalizationStore(settings: settings))
-        panel.allowedFileTypes = ["m4a"]
-        panel.begin { response in
-            guard response == .OK, let destinationURL = panel.url else { return }
-            do {
-                if FileManager.default.fileExists(atPath: destinationURL.path) {
-                    try FileManager.default.trashItem(at: destinationURL, resultingItemURL: nil)
-                }
-                try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-            } catch {
-                AppLogger.shared.write("RECORDING ASSET export_failed")
-            }
-        }
-    }
-
-    func deleteRecording(_ asset: RecordingAssetManifest) {
-        stopRecordingPlayback(reason: "deleted")
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.recordingAssetStore.delete(id: asset.id)
-                self.refreshRecordingAssets()
-            } catch {
-                AppLogger.shared.write("RECORDING ASSET delete_failed")
-            }
-        }
-    }
-
-    func deleteRecordingApplication(applicationKey: String) {
-        stopRecordingPlayback(reason: "application_deleted")
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.recordingAssetStore.deleteApplication(applicationKey: applicationKey)
-                self.refreshRecordingAssets()
-            } catch {
-                AppLogger.shared.write("RECORDING ASSET delete_application_failed")
-            }
-        }
-    }
-
-    func deleteAllRecordings() {
-        stopRecordingPlayback(reason: "all_deleted")
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            do {
-                try self.recordingAssetStore.deleteAll()
-                self.refreshRecordingAssets()
-            } catch {
-                AppLogger.shared.write("RECORDING ASSET delete_all_failed")
-            }
-        }
-    }
-
-    @discardableResult
-    func copyTranscript(_ record: TranscriptRecord) -> Bool {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        return pasteboard.writeObjects([record.originalTranscript as NSString])
-    }
-
-    func deleteTranscriptRecord(_ record: TranscriptRecord) {
-        updateTranscriptArchive {
-            try self.transcriptArchiveStore.deleteRecord(id: record.id)
-        }
-    }
-
-    func deleteTranscriptRecordAndRecording(
-        _ record: TranscriptRecord,
-        recording: RecordingAssetManifest
-    ) {
-        deleteTranscriptRecord(record)
-        deleteRecording(recording)
-    }
-
-    func deleteTranscriptApplication(applicationKey: String) {
-        updateTranscriptArchive {
-            try self.transcriptArchiveStore.deleteApplication(applicationKey: applicationKey)
-        }
-    }
-
-    func deleteAllTranscripts() {
-        updateTranscriptArchive {
-            try self.transcriptArchiveStore.deleteAll()
-        }
     }
 
     static func shouldRecoverHIDAfterCompletedUpdate(
@@ -8061,7 +7710,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
             return
         }
-        recordingAssetCoordinator.append(samples: samples)
         publishCurrentVoiceSampleReceiptIfNeeded(sampleCount: samples.count)
         let deliveryGeneration = voiceAudioDeliveryDiagnostic.generation
         let accepted: Bool
@@ -8973,7 +8621,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             activeBluetoothVoiceDiagnostic?.reject(.identifier, samples: samples.count)
             return
         }
-        recordingAssetCoordinator.append(samples: samples)
         let deliveryGeneration = voiceAudioDeliveryDiagnostic.generation
         let handledByFnTapMode = voiceFnTapSession.receive(samples)
         let enqueued: Bool
@@ -10153,17 +9800,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         let applicationProfile = settings.customApplicationProfile(
             id: configured.applicationProfileID
         )
-        var customApplicationFocusAllowed = true
         if configured.action == .openCustomApplication {
-            let requiresVerification = applicationProfile.map {
-                settings.portableApplicationRequiresVerification($0)
-            } ?? false
             let applicationURL = applicationProfile.flatMap {
                 customApplicationURLResolver($0.bundleIdentifier)
             }
             switch CustomApplicationLaunchPlan.resolve(
                 profile: applicationProfile,
-                requiresVerification: requiresVerification,
                 applicationURL: applicationURL
             ) {
             case .unavailable:
@@ -10175,14 +9817,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     applicationProfile == nil ? .configurationUnavailable : .targetMissing
                 )
                 return false
-            case .open(let focusAllowed):
-                customApplicationFocusAllowed = focusAllowed
-                if !focusAllowed {
-                    AppLogger.shared.write(
-                        "BUTTON ACTION action=openCustomApplication phase=requested " +
-                            "result=dispatched focus=skipped reason=verification_pending"
-                    )
-                }
+            case .open:
+                break
             }
         }
         let requestID = settings.voiceFnTapModeEnabled
@@ -10195,8 +9831,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             configured.action,
             configured.shortcut,
             configured.mouseMoveDistance,
-            applicationProfile,
-            customApplicationFocusAllowed
+            applicationProfile
         ) { success in
             if success, configured.action.isMouseMove {
                 self.mousePointerMotion.recordSuccessfulMove()
@@ -10301,16 +9936,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         for configured: ConfiguredButtonAction,
         elapsedMilliseconds: Int
     ) -> ActionFeedbackResult {
-        if configured.action == .focusInput, elapsedMilliseconds >= 9_000 {
-            return .timedOut
-        }
         switch configured.action {
         case .customShortcut:
             return .failure(.shortcutNotDelivered)
         case .openCustomApplication:
             return .failure(.targetUnavailable)
-        case .focusInput:
-            return .failure(.executionFailed)
         case .pageUp, .pageDown, .pageUpHalf, .pageDownHalf,
              .scrollToTop, .scrollToBottom:
             return .failure(.executionFailed)
@@ -11280,7 +10910,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
             return
         }
-        recordingAssetCoordinator.append(samples: samples)
         publishCurrentVoiceSampleReceiptIfNeeded(sampleCount: samples.count)
         mobileVoiceAudioBatchCount += 1
         mobileVoiceAudioSignalMetrics.append(samples)
@@ -11421,51 +11050,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         )
         if !accepted {
             bluetoothVoiceEnqueueFailureCount += 1
-        }
-    }
-
-    private func archiveCapturedTranscript(_ capture: CapturedTranscript) {
-        let transcript = capture.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let index = transcriptDiagnosticOperations.firstIndex(where: { $0.sessionID == capture.sessionID }) {
-            let diagnostic = transcriptDiagnosticOperations.remove(at: index)
-            AppLogger.shared.write(
-                "TRANSCRIPT OBSERVATION operation_id=\(diagnostic.operationID) phase=observed " +
-                    "text_present=\(!transcript.isEmpty) observation_source=existing_public_capture " +
-                    "external_capture=unknown trigger_down_to_first_transcript_observation_ms=unknown"
-            )
-        }
-        recordingAssetCoordinator.updateApplication(
-            sessionID: capture.sessionID,
-            applicationName: capture.applicationName,
-            bundleIdentifier: capture.bundleIdentifier
-        )
-        guard settings.localTranscriptHistoryEnabled, !transcript.isEmpty else { return }
-        let record = TranscriptRecord(
-            sessionID: capture.sessionID,
-            startedAt: capture.startedAt,
-            endedAt: capture.endedAt,
-            applicationName: capture.applicationName,
-            bundleIdentifier: capture.bundleIdentifier,
-            source: capture.source,
-            originalTranscript: transcript
-        )
-        updateTranscriptArchive {
-            try self.transcriptArchiveStore.append(record)
-        }
-    }
-
-    private func updateTranscriptArchive(_ operation: @escaping () throws -> Void) {
-        transcriptArchiveOperationQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                try operation()
-                let records = try transcriptArchiveStore.loadAll()
-                DispatchQueue.main.async { [weak self] in
-                    self?.transcriptRecords = records
-                }
-            } catch {
-                AppLogger.shared.write("TRANSCRIPT ARCHIVE update_failed")
-            }
         }
     }
 
@@ -11680,6 +11264,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     }
 
     private func beginVoiceSessionIfNeeded(audioDiagnosticOperationID: UInt64? = nil) {
+        _ = audioDiagnosticOperationID
         guard !isStreaming else { return }
         if audioRecoveryRetryExhausted {
             resetAudioRecoveryRetryState()
@@ -11692,7 +11277,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         )
         let startedAt = Date()
         let source = currentVoiceUsageSource
-        let sessionID = UUID()
         voiceAudioDeliveryGeneration &+= 1
         let audioSnapshot = audioOutput.diagnosticSnapshot(
             deliveryGeneration: voiceAudioDeliveryGeneration
@@ -11708,31 +11292,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         settings.recordButtonPress(control: .voice, source: source, at: startedAt)
         voiceSessionStartedAt = startedAt
         settings.beginLocalVoiceUsage(at: startedAt)
-        voiceSessionID = sessionID
-        if let audioDiagnosticOperationID {
-            transcriptDiagnosticOperations.append((sessionID, audioDiagnosticOperationID))
-            if transcriptDiagnosticOperations.count > 32 { transcriptDiagnosticOperations.removeFirst() }
-        }
         voiceSessionUsageSource = source
-        let frontmostApplication = FrontmostApplicationMetadata.current()
-        voiceSessionApplicationName = frontmostApplication?.applicationName
-        recordingAssetCoordinator.start(
-            sessionID: sessionID,
-            startedAt: startedAt,
-            source: source,
-            applicationMetadata: frontmostApplication,
-            diagnosticOperationID: audioDiagnosticOperationID
-        )
-        if let frontmostApplication {
-            AppLogger.shared.write(
-                "RECORDING ASSET application_fallback " +
-                    "name_present=\(!frontmostApplication.applicationName.isEmpty) " +
-                    "bundle_present=\(!frontmostApplication.bundleIdentifier.isEmpty)"
-            )
+        if let frontmostApp = NSWorkspace.shared.frontmostApplication,
+           let bundleIdentifier = frontmostApp.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !bundleIdentifier.isEmpty {
+            let localizedName = frontmostApp.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            voiceSessionApplicationName = localizedName.isEmpty ? bundleIdentifier : localizedName
         } else {
-            AppLogger.shared.write("RECORDING ASSET application_fallback unavailable")
+            voiceSessionApplicationName = nil
         }
-        transcriptCaptureCoordinator.startSession(sessionID: sessionID, startedAt: startedAt, source: source)
         isStreaming = true
         startRecordingLimitCountdownTracking(startedAt: startedAt)
         if let activeMobileVoiceSource, activeMobileVoiceSource != .macMicrophone {
@@ -11769,8 +11337,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         voiceSessionUsageSource = nil
         voiceSessionApplicationName = nil
-        let sessionID = voiceSessionID
-        voiceSessionID = nil
         voiceAudioDeliveryDiagnostic.sessionEnded = true
         voiceAudioDeliveryDiagnostic.outputAtObservation = audioOutput.diagnosticSnapshot(
             deliveryGeneration: voiceAudioDeliveryDiagnostic.generation
@@ -11782,10 +11348,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             audioOutput.endSession()
         }
         privateFeature.finishVoiceSession()
-        transcriptCaptureCoordinator.finishSession(endedAt: endedAt)
-        if sessionID != nil {
-            recordingAssetCoordinator.finish(endedAt: endedAt)
-        }
         // 会话因别的原因结束（用户关闭语音、切换输入源）时，必须让 Chromecast 包内的
         // latched 状态同步清空；否则下一次点按会被误判成「结束」而不是「开始」。
         chromecastFeature.notifyHostVoiceSessionEnded()
@@ -12937,7 +12499,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
             return
         }
-        recordingAssetCoordinator.append(samples: samples)
         publishCurrentVoiceSampleReceiptIfNeeded(sampleCount: samples.count)
 
         // 预卷门控：会话开头 prerollDelay 秒的音频先攒在内存，到期再一次性排入播放器。

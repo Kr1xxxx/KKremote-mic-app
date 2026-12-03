@@ -365,28 +365,6 @@ struct ATVVAudioDiagnosticsTests {
         #expect(try #require(clock.finals.first).contains("decoded_samples=4800000 routed_samples=4800000"))
     }
 
-    @Test func recorderSummaryCorrelatesActualWritesWithoutExposingContentOrIdentity() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { if FileManager.default.fileExists(atPath: root.path) { try? FileManager.default.trashItem(at: root, resultingItemURL: nil) } }
-        let done = DispatchSemaphore(value: 0)
-        var lines: [String] = []
-        let sessionID = UUID()
-        let coordinator = RecordingAssetCoordinator(
-            store: RecordingAssetStore(rootDirectoryURL: root), isEnabled: { true },
-            onCommit: { _ in done.signal() }, log: { lines.append($0) }
-        )
-        coordinator.start(sessionID: sessionID, startedAt: Date(), source: .bluetoothRemote, diagnosticOperationID: 7)
-        coordinator.append(samples: Array(repeating: 1200, count: 1600))
-        coordinator.finish(endedAt: Date())
-        #expect(done.wait(timeout: .now() + 3) == .success)
-        let final = try #require(lines.first { $0.contains("RECORDING ASSET saved") })
-        #expect(final.contains("audio_ms=100 audio_samples=1600"))
-        #expect(final.contains("operation_id=7 audio_written_samples=1600 audio_written_ms=100"))
-        #expect(final.contains("writer_rejected_samples=0 writer_failures=0"))
-        #expect(!lines.joined().contains(sessionID.uuidString))
-        #expect(!lines.joined().contains(root.path))
-    }
-
     @Test func rejectedOrphanNotificationsAreEventuallySummarizedWithoutAStream() throws {
         let clock = Clock()
         let diagnostic = clock.make()

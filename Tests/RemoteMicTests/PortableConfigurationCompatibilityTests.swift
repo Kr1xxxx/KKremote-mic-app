@@ -226,8 +226,7 @@ struct PortableConfigurationCompatibilityTests {
         #expect(!FileManager.default.fileExists(atPath: root.path))
         let good = CustomApplicationProfile(displayName: "Good",bundleIdentifier: "com.example.good",applicationPath: "")
         current.addCustomApplicationProfile(good)
-        current.addCustomApplicationProfile(.init(displayName: "Pending",bundleIdentifier: "com.example.pending",applicationPath: "",focusStrategy: .keyboardShortcut))
-        #expect(try controller.existingObjects(remoteProfileID: nil).count == 2)
+        #expect(try controller.existingObjects(remoteProfileID: nil).count == 1)
         let candidates = try controller.exportCandidates(remoteProfileID: nil,remoteModel: "xiaomi-remote-2-pro")
         let appRoot = PortableRoot(kind: .application,id: good.id.uuidString)
         let exported = try PortableTransferCodec.decode(controller.export(candidates,selected: [appRoot],remoteProfileID: nil,remoteModel: "xiaomi-remote-2-pro",names: [appRoot:"Renamed"],purpose: .share,includeFocusInformation: false,settingsGroups: []))
@@ -239,9 +238,6 @@ struct PortableConfigurationCompatibilityTests {
         #expect(general.applications.isEmpty)
         #expect(throws: (any Error).self) {
             try controller.export(candidates,selected: [settingsRoot],remoteProfileID: nil,remoteModel: "xiaomi-remote-2-pro",purpose: .personalBackup,includeFocusInformation: false,settingsGroups: ["mappings"])
-        }
-        #expect(throws: (any Error).self) {
-            try controller.export(candidates,selected: Set(candidates.filter { $0.name == "Pending" }.map(\.root)),remoteProfileID: nil,remoteModel: "xiaomi-remote-2-pro",purpose: .share,includeFocusInformation: false,settingsGroups: [])
         }
         #expect(!FileManager.default.fileExists(atPath: root.path))
     }
@@ -282,13 +278,12 @@ struct PortableConfigurationCompatibilityTests {
         let local = try #require(current.customApplicationProfiles.first)
         #expect(local.id.uuidString == prepared.package.applications[0].id)
         #expect(local.applicationPath.isEmpty)
-        #expect(local.focusShortcut?.modifierFlags.rawValue == 1048584)
         #expect(current.buttonApplicationProfileIDs.isEmpty)
         let repeated = try adapter.prepare(p,.init())
         #expect(repeated.newApplicationCount == 0)
         #expect(repeated.after == prepared.after)
     }
-    @Test @MainActor func focusBackupsRemainPendingAndExplicitReplacementIsReviewableAndRecoverable() throws {
+    @Test @MainActor func explicitApplicationReplacementIsReviewableAndRecoverable() throws {
         let (current,cleanup) = try settings(); defer { cleanup() }
         let existing = CustomApplicationProfile(displayName: "Old",bundleIdentifier: "com.example.old",applicationPath: "")
         current.addCustomApplicationProfile(existing)
@@ -306,51 +301,12 @@ struct PortableConfigurationCompatibilityTests {
         #expect(prepared.affectedBindings.contains { $0.contains("menu") })
         #expect(prepared.affectedBindings.contains { $0.contains("home") && $0.contains("longPress") })
         try adapter.apply(prepared.after)
-        #expect(current.portablePendingApplications.contains(existing.id.uuidString))
+        #expect(current.portablePendingApplications.isEmpty)
         #expect(current.configuredAction(for: .menu,trigger: .doubleClick).applicationProfileID == existing.id)
         #expect(current.customApplicationProfiles.count == 1)
         try adapter.apply(prepared.before)
         #expect(current.customApplicationProfiles[0] == existing)
         #expect(current.portablePendingApplications.isEmpty)
-    }
-    @Test @MainActor func sharingPreservesInputFieldIntentWithoutPersonalFingerprint() throws {
-        let (current,cleanup) = try settings(); defer { cleanup() }
-        let target = AccessibilityFocusTarget(role: "AXTextArea",identifier: "private-compose",title: "",description: "",help: "",placeholder: "Message",context: "",windowTitle: "",normalizedFrame: nil)
-        let app = CustomApplicationProfile(displayName: "Synthetic",bundleIdentifier: "com.example.synthetic",applicationPath: "/synthetic/path.app",focusStrategy: .recordedAccessibility,accessibilityTarget: target)
-        current.addCustomApplicationProfile(app)
-        let adapter = current.portableHostAdapter(beforeApply: { _ in })
-        var p = try adapter.exportObjects([app.id.uuidString],[],[])
-        p.exportPurpose = .share; p.hostSettings = nil; p.roots = p.roots.filter { $0.kind == .application }
-        let share = try PortableTransferGraph.exporting(p,allDefinitions: [],keyboardShortcuts: [],focusProfiles: [])
-        let bytes = try PortableTransferCodec.encode(share)
-        #expect(share.applications[0].focusStrategy == .recordedAccessibility)
-        #expect(share.focusTargets[0].target == nil)
-        let text = String(decoding: bytes,as: UTF8.self)
-        #expect(!text.contains("private-compose")); #expect(!text.contains("synthetic/path"))
-    }
-    @Test @MainActor func importedAppVerificationFollowsCurrentFocusStrategy() throws {
-        let (current, cleanup) = try settings(); defer { cleanup() }
-        let adapter = current.portableHostAdapter(beforeApply: { _ in })
-        let focus = PortableFocusTarget(id: "transfer.focus.test", displayName: "Composer", bundleIdentifier: "com.example.synthetic")
-        let app = PortableApplication(id: "transfer.app.test", displayName: "Synthetic", bundleIdentifier: focus.bundleIdentifier,
-            focusStrategy: .recordedAccessibility, focusTargetID: focus.id)
-        let package = PortableTransferPackage(minimumRemoteMicVersion: "1.9.21",
-            roots: [.init(kind: .application, id: app.id)], focusTargets: [focus], applications: [app])
-        try adapter.apply(adapter.prepare(package, .init()).after)
-        var local = try #require(current.customApplicationProfiles.first)
-        #expect(current.portableApplicationRequiresVerification(local))
-        for strategy in [CustomApplicationFocusStrategy.none, .keyboardShortcut] {
-            local.focusStrategy = strategy
-            local.focusShortcut = .init(keyCode: 36, modifierFlags: .command, keyLabel: "Return")
-            current.updateCustomApplicationProfile(local)
-            #expect(!current.portableApplicationRequiresVerification(local))
-            #expect(current.portablePendingApplications.contains(local.id.uuidString))
-        }
-        local.focusStrategy = .recordedAccessibility
-        current.updateCustomApplicationProfile(local)
-        #expect(current.portableApplicationRequiresVerification(local))
-        current.markPortableApplicationVerified(local.id)
-        #expect(!current.portableApplicationRequiresVerification(local))
     }
 #endif
 }

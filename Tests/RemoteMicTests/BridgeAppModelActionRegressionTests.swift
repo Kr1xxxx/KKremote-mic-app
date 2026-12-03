@@ -9,8 +9,7 @@ struct BridgeAppModelActionRegressionTests {
         CustomApplicationProfile(
             displayName: "Example Agent",
             bundleIdentifier: "com.example.agent",
-            applicationPath: "/Applications/Example Agent.app",
-            focusStrategy: .recordedAccessibility
+            applicationPath: "/Applications/Example Agent.app"
         )
     }
 
@@ -26,17 +25,17 @@ struct BridgeAppModelActionRegressionTests {
         try await Task.sleep(nanoseconds: 30_000_000)
     }
 
-    @Test func pendingApplicationOpensThroughBridgeAndSkipsFocus() async throws {
+    @Test func pendingApplicationOpensThroughBridge() async throws {
         let (settings, defaults, suiteName) = try makeSettings()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let profile = Self.profile()
         settings.addCustomApplicationProfile(profile)
         defaults.set([profile.id.uuidString], forKey: "portableTransferPendingApplications")
-        var sent: [(ButtonAction, UUID?, Bool)] = []
+        var sent: [(ButtonAction, UUID?)] = []
         let model = BridgeAppModel(
             settings: settings,
-            externalActionSender: { action, _, _, applicationProfile, focusAllowed, completion in
-                sent.append((action, applicationProfile?.id, focusAllowed))
+            externalActionSender: { action, _, _, applicationProfile, completion in
+                sent.append((action, applicationProfile?.id))
                 completion(true)
                 return true
             },
@@ -56,7 +55,6 @@ struct BridgeAppModelActionRegressionTests {
         #expect(sent.count == 1)
         #expect(sent.first?.0 == .openCustomApplication)
         #expect(sent.first?.1 == profile.id)
-        #expect(sent.first?.2 == false)
         try await waitForFeedback()
         #expect(ActionFeedbackCenter.shared.presentation?.kind == .success)
         #expect(ActionFeedbackCenter.shared.presentation?.title.contains("Example Agent") == true)
@@ -71,7 +69,7 @@ struct BridgeAppModelActionRegressionTests {
         var sentCount = 0
         let model = BridgeAppModel(
             settings: settings,
-            externalActionSender: { _, _, _, _, _, completion in
+            externalActionSender: { _, _, _, _, completion in
                 sentCount += 1
                 completion(true)
                 return true
@@ -102,7 +100,7 @@ struct BridgeAppModelActionRegressionTests {
         settings.addCustomApplicationProfile(profile)
         let model = BridgeAppModel(
             settings: settings,
-            externalActionSender: { _, _, _, _, _, completion in
+            externalActionSender: { _, _, _, _, completion in
                 completion(false)
                 return false
             },

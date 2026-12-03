@@ -36,9 +36,7 @@ struct ConfigurationImportValidationTests {
         let profile = CustomApplicationProfile(
             displayName: displayName,
             bundleIdentifier: bundleIdentifier,
-            applicationPath: applicationPath,
-            focusStrategy: .keyboardShortcut,
-            focusShortcut: Self.commandCommaShortcut
+            applicationPath: applicationPath
         )
         settings.addCustomApplicationProfile(profile)
         settings.setAction(.openCustomApplication, for: .menu, trigger: .singleClick)
@@ -269,26 +267,6 @@ struct ConfigurationImportValidationTests {
         }
     }
 
-    @Test func anUntrustedFocusShortcutIsClearedWithoutLosingTheApplication() throws {
-        let source = try exportedConfiguration(
-            applicationPath: "/Applications/Example Agent.app"
-        )
-        defer { source.cleanup() }
-        let payload = try mutatedProfile(in: source.json) { profile in
-            var shortcut = profile["focusShortcut"] as? [String: Any] ?? [:]
-            shortcut["keyCode"] = 60_000
-            profile["focusShortcut"] = shortcut
-        }
-
-        let (settings, cleanup) = try isolatedSettings("focusShortcut")
-        defer { cleanup() }
-        try settings.importConfiguration(from: payload)
-
-        let imported = try #require(settings.customApplicationProfile(id: source.profileID))
-        #expect(imported.focusShortcut == nil)
-        #expect(imported.focusStrategy == .keyboardShortcut)
-    }
-
     // MARK: - Keyboard shortcuts
 
     @Test func anOutOfRangeKeyCodeLosesOnlyThatShortcut() throws {
@@ -420,10 +398,6 @@ struct ConfigurationImportValidationTests {
         let shortcut = try #require(settings.shortcut(for: .power))
         #expect(shortcut == Self.commandCommaShortcut)
         #expect(shortcut.modifierFlagsRawValue == Self.commandCommaShortcut.modifierFlagsRawValue)
-        #expect(
-            settings.customApplicationProfile(id: source.profileID)?.focusShortcut
-                == Self.commandCommaShortcut
-        )
         // Exporting again must carry the same shortcut back out, so a Mac-to-Mac-to-Mac trip
         // cannot downgrade what the user recorded.
         let reExported = try #require(

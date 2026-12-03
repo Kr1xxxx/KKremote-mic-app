@@ -1628,7 +1628,6 @@ struct SettingsPageRegressionTests {
             "setMappingAction(action, for: button, trigger: trigger)",
             "setMappingShortcut(",
             "pickCustomApplicationProfile(",
-            "recordCustomApplicationInput(profileID:",
             "setMappingApplicationProfileID(",
             ".openCustomApplication",
             "settings.resetBindings()",
@@ -1734,22 +1733,9 @@ struct SettingsPageRegressionTests {
         #expect(source.contains("proxy.scrollTo(\"mapping-action-filter\", anchor: .top)"))
         #expect(source.contains("mappingActionFilterControl"))
         #expect(source.contains("customApplicationTargetPicker("))
-        // 聚焦方式与滚动区域已迁到独立的「聚焦与翻页」页面，按键编辑区只留只读状态与跳转。
-        #expect(source.contains("applicationsPage"))
-        #expect(source.contains("custom_application.go_configure"))
-        #expect(source.contains("applicationBindingSection"))
-        // APP 档案必须能移除，且移除前要有二次确认与绑定检查。
-        #expect(source.contains("removeCustomApplicationProfile"))
-        #expect(source.contains("custom_application.remove_blocked"))
-        #expect(source.contains("custom_application.remove_confirm_title"))
-        #expect(source.contains("settings.section.applications"))
-        #expect(source.contains("settings.section.applications.sidebar"))
         #expect(!source.contains("applicationFocusEditor("))
         #expect(!source.contains("applicationFocusProfileID"))
-        #expect(source.contains("custom_application.focus.scope_note"))
-        // 「App 输入框和滚动」只切换正在配置的 App，不得改写当前按键动作。
         #expect(!source.contains("bindCustomApplication("))
-        // 聚焦方式与滚动区域是和动作分类平级的独立分区，不能再折叠进「打开具体 APP」的动作组。
         #expect(!source.contains("private func customApplicationEditor("))
         #expect(source.contains("ButtonActionCategory.allCases.filter(mappingActionFilter.includes)"))
         #expect(source.contains("category == .commonPhrases"))
@@ -1759,7 +1745,6 @@ struct SettingsPageRegressionTests {
         #expect(source.contains("if category == .combinations {"))
         #expect(!source.contains("if mappingActionFilter.includes(.custom), macroFeature.isFeatureVisible"))
         #expect(source.contains("mappingActionFilter = .combinations"))
-        // 「输入框」分类只有一个动作：提示语放在它右侧，指向真正配置学习入口的页面。
         // 「按住」「按键速度」是整块面板，只在「全部」或选中自己那颗胶囊时渲染；
         // 选中它们时动作编辑面板整块隐藏，避免两层边框和两个标题。
         #expect(source.contains("mappingActionFilter == .hold"))
@@ -1780,10 +1765,6 @@ struct SettingsPageRegressionTests {
         #expect(source.components(separatedBy: ".padding(.horizontal, 2)").count - 1 >= 4)
         // 每次点按键都发滚动请求：重复点同一颗键时不能只依赖 onChange。
         #expect(source.contains("mappingFilterScrollRequest &+= 1"))
-        #expect(source.contains("inputFocusActionControls("))
-        #expect(source.contains("button_mapping.focus_input.app_adaptation_hint.prefix"))
-        // 提示语里的「聚焦与翻页」页面入口是可点跳转的按钮，不是死文字。
-        #expect(source.contains("focus-input-app-adaptation-link"))
         // 「目标 APP」选择器属于「打开 App」分类，切到其他胶囊后必须一起隐藏，
         // 不能只凭当前动作是「打开自定义 APP」就常驻。
         #expect(source.contains("mappingActionFilter.includes(.applications)"))
@@ -1807,7 +1788,6 @@ struct SettingsPageRegressionTests {
         #expect(source.contains(").filter { $0 != .disabled && $0 != .combinationAction }"))
         #expect(!source.contains("DisclosureGroup(isExpanded: $isPresetApplicationActionsExpanded)"))
         #expect(!source.contains("isPresetApplicationActionsExpanded"))
-        #expect(source.contains("custom_application.accessibility.learn_help"))
         #expect(!source.contains(".popover(item: $mappingEditingTarget)"))
         #expect(!source.contains(".sheet(item: $shortcutEditingTarget)"))
         #expect(!source.contains("ApplicationShortcutEditorSheet"))
@@ -2384,12 +2364,10 @@ struct SettingsPageRegressionTests {
             membershipVisible: true
         ) == [
             .mapping,
-            .applications,
             .macros,
             .buttonProfiles,
             .membership,
             .connection,
-            .transcripts,
             .privateFeature,
             .about,
             .statistics,
@@ -2521,7 +2499,6 @@ struct SettingsPageRegressionTests {
             ".buttonProfiles",
             ".membership",
             ".statistics",
-            ".transcripts",
             ".connection",
             ".about",
         ] {
@@ -2541,170 +2518,6 @@ struct SettingsPageRegressionTests {
         ))
         #expect(source.contains("REMOTE_MIC_SETTINGS_SCREENSHOT_OPEN_SHORTCUT_EDITOR"))
         #expect(source.contains("REMOTE_MIC_SETTINGS_SCREENSHOT_SHORTCUT_MODE"))
-    }
-
-    @Test func transcriptHistoryHasDedicatedSidebarPageAndUsesThePublicVoiceLifecycle() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let settingsSource = try String(
-            contentsOf: root.appendingPathComponent("Sources/RemoteMic/SettingsView.swift"),
-            encoding: .utf8
-        )
-        let historySource = try String(
-            contentsOf: root.appendingPathComponent(
-                "Sources/RemoteMic/TranscriptHistorySection.swift"
-            ),
-            encoding: .utf8
-        )
-        let agentAccessSource = try String(
-            contentsOf: root.appendingPathComponent(
-                "Sources/RemoteMic/TranscriptAgentAccessSection.swift"
-            ),
-            encoding: .utf8
-        )
-        let modelSource = try String(
-            contentsOf: root.appendingPathComponent("Sources/RemoteMic/BridgeAppModel.swift"),
-            encoding: .utf8
-        )
-        let captureSource = try String(
-            contentsOf: root.appendingPathComponent(
-                "Sources/RemoteMic/TranscriptCaptureCoordinator.swift"
-            ),
-            encoding: .utf8
-        )
-
-        let statisticsPage = try #require(
-            settingsSource.components(separatedBy: "private var statisticsPage").last?
-                .components(separatedBy: "private var transcriptHistoryPage").first
-        )
-        let transcriptPage = try #require(
-            settingsSource.components(separatedBy: "private var transcriptHistoryPage").last?
-                .components(separatedBy: "private var voiceSessionRankingCard").first
-        )
-        #expect(!statisticsPage.contains("TranscriptHistorySection(model: model, settings: settings)"))
-        #expect(settingsSource.contains("static let transcripts = SettingsSection"))
-        #expect(settingsSource.contains("case .transcripts: return \"settings.section.transcripts\""))
-        #expect(transcriptPage.contains("TranscriptHistorySection(model: model, settings: settings)"))
-        #expect(transcriptPage.contains(
-            "PageHeader(title: localization.text(\"statistics.transcripts.title\"))\n"
-                + "                    .fixedSize(horizontal: true, vertical: false)\n"
-                + "                    .layoutPriority(2)"
-        ))
-        let titlePosition = try #require(transcriptPage.range(
-            of: "PageHeader(title: localization.text(\"statistics.transcripts.title\"))"
-        ))
-        let privacyPosition = try #require(transcriptPage.range(
-            of: "Text(localization.text(\"statistics.transcripts.privacy\"))"
-        ))
-        let spacerPosition = try #require(transcriptPage.range(of: "Spacer(minLength: 16)"))
-        let togglePosition = try #require(transcriptPage.range(
-            of: "Toggle(\n                    \"statistics.transcripts.enable\""
-        ))
-        #expect(titlePosition.lowerBound < privacyPosition.lowerBound)
-        #expect(privacyPosition.lowerBound < spacerPosition.lowerBound)
-        #expect(spacerPosition.lowerBound < togglePosition.lowerBound)
-        #expect(transcriptPage.contains("$settings.localTranscriptHistoryEnabled"))
-        #expect(transcriptPage.contains(".lineLimit(2)"))
-        #expect(transcriptPage.contains(".fixedSize(horizontal: false, vertical: true)"))
-        #expect(!transcriptPage.contains("StatusPill("))
-        #expect(historySource.contains("model.transcriptRecords.map(\\.applicationKey)"))
-        #expect(historySource.contains("Dictionary(grouping: entries"))
-        #expect(historySource.contains("allApplicationsButton"))
-        #expect(historySource.contains("selectedApplicationKey = nil"))
-        #expect(historySource.contains("applicationKey: activeApplicationKey"))
-        #expect(historySource.contains("applicationKey: nil"))
-        #expect(historySource.contains(".sorted { $0.id > $1.id }"))
-        #expect(historySource.contains("latestEndedAt: max("))
-        #expect(historySource.contains("private var isApplicationSwitcherExpanded = false"))
-        #expect(historySource.contains("ScrollViewReader { proxy in"))
-        #expect(historySource.contains("LazyVGrid("))
-        #expect(historySource.contains("private var expandedDayKeys: Set<String> = []"))
-        #expect(!historySource.contains("ForEach(recordingDayGroups)"))
-        #expect(historySource.contains("recordingAssetsBySessionID"))
-        #expect(historySource.contains("statistics.transcripts.expand_applications"))
-        #expect(!historySource.contains("statistics.transcripts.view_more_by_application"))
-        #expect(!historySource.contains("hasEarlierEntries"))
-        #expect(historySource.contains("static let recentWindow: TimeInterval"))
-        #expect(historySource.contains("private func toggleDay(_ dayKey: String)"))
-        #expect(historySource.contains("LazyVStack(alignment: .leading, spacing: 0)"))
-        #expect(historySource.contains(
-            "TranscriptHistoryPresentationPolicy.timelineItems("
-        ))
-        #expect(historySource.contains("ForEach(Array(items.enumerated()), id: \\.element.id)"))
-        #expect(historySource.contains("timelineEntryView(entry, isLast: isLast)"))
-        #expect(!historySource.contains("dayGroupView(group)"))
-        #expect(!historySource.contains(".frame(width: 250, alignment: .topLeading)"))
-        #expect(historySource.contains("private var deleteAllRow"))
-        let agentAccessPosition = try #require(
-            historySource.range(of: "TranscriptAgentAccessSection()")
-        )
-        let deleteAllPosition = try #require(historySource.range(of: "deleteAllRow"))
-        #expect(agentAccessPosition.lowerBound < deleteAllPosition.lowerBound)
-        #expect(historySource.contains(".buttonStyle(.borderless)"))
-        #expect(!historySource.contains("private var overviewPanel"))
-        #expect(!historySource.contains("private var privacyPanel"))
-        #expect(historySource.contains("settings.localTranscriptHistoryEnabled"))
-        #expect(historySource.contains("NSWorkspace.shared.urlForApplication"))
-        #expect(historySource.contains("NSWorkspace.shared.icon(forFile:"))
-        #expect(historySource.contains("applicationDisplayName"))
-        #expect(historySource.contains("model.copyTranscript(record)"))
-        #expect(!historySource.contains("model.revealRecording"))
-        #expect(historySource.contains("model.deleteTranscriptRecord(record)"))
-        #expect(historySource.contains("model.deleteTranscriptRecordAndRecording"))
-        #expect(!historySource.contains("waveform.badge.minus"))
-        #expect(historySource.contains("recordingPlaybackButton"))
-        #expect(historySource.contains("recordingStopButton"))
-        #expect(historySource.contains("model.deleteTranscriptApplication(applicationKey: key)"))
-        #expect(historySource.contains("model.deleteAllTranscripts()"))
-        #expect(historySource.contains("model.recordingPlaybackError"))
-        #expect(historySource.contains("TRANSCRIPT HISTORY display_failed"))
-        #expect(historySource.contains("reason = \"date_groups_collapsed\""))
-        #expect(historySource.contains("displayed_count=\\(displayedCount)"))
-        #expect(agentAccessSource.contains("statistics.transcripts.agent_access.enable"))
-        #expect(agentAccessSource.contains("model.copyInstallPrompt("))
-        #expect(agentAccessSource.contains("statistics.transcripts.agent_access.install_prompt_preview"))
-        #expect(!agentAccessSource.contains("statistics.transcripts.agent_access.copy_standard"))
-        #expect(!agentAccessSource.contains("statistics.transcripts.agent_access.copy_codex"))
-        #expect(agentAccessSource.contains("model.revoke(authorization)"))
-        #expect(agentAccessSource.contains("ForEach(MCPClientKind.allCases)"))
-        #expect(agentAccessSource.contains("LazyVGrid("))
-        #expect(agentAccessSource.contains("model.connect(client)"))
-        #expect(agentAccessSource.contains("model.removeConnection(client)"))
-        #expect(agentAccessSource.contains("client.displayName"))
-        #expect(!agentAccessSource.contains(".sheet("))
-        #expect(!agentAccessSource.contains("Popover"))
-
-        #expect(modelSource.contains(
-            "transcriptCaptureCoordinator.startSession(sessionID: sessionID, startedAt: startedAt, source: source)"
-        ))
-        #expect(modelSource.contains(
-            "transcriptCaptureCoordinator.finishSession(endedAt: endedAt)"
-        ))
-        #expect(modelSource.contains("RECORDING ASSET playback_failed"))
-        #expect(modelSource.contains("record_id=\\(asset.id.uuidString)"))
-        #expect(modelSource.contains("session_id=\\(asset.sessionID.uuidString)"))
-        #expect(modelSource.contains("application_key_present=\\(asset.applicationKey != nil)"))
-        #expect(modelSource.contains("reason=\\(failure.logReason)"))
-        #expect(modelSource.contains("stage=\\(stage.rawValue)"))
-        #expect(modelSource.contains("RECORDING ASSET playback_integrity"))
-        #expect(modelSource.contains("byte_count_match=\\(diagnostics.byteCountMatches)"))
-        #expect(modelSource.contains("sha256_match=\\(diagnostics.sha256Matches)"))
-        #expect(modelSource.contains("transcriptCaptureCoordinator.cancel()"))
-        #expect(modelSource.contains("FrontmostApplicationMetadata.current()"))
-        #expect(modelSource.contains("self?.settings.localTranscriptHistoryEnabled ?? false"))
-        #expect(modelSource.contains("recordingPlaybackAssetID"))
-        #expect(modelSource.contains("isRecordingPlaybackPlaying"))
-        #expect(modelSource.contains("audioPlayerDidFinishPlaying"))
-        let refreshStart = try #require(modelSource.range(of: "func refreshTranscriptRecords()"))
-        let refreshEnd = try #require(modelSource.range(of: "func playRecording("))
-        let refreshBody = modelSource[refreshStart.lowerBound..<refreshEnd.lowerBound]
-        #expect(refreshBody.contains("self.transcriptRecords != records"))
-        #expect(refreshBody.contains("self.recordingAssets != assets"))
-        #expect(!refreshBody.contains("recordingToggleCancellable ="))
-        #expect(!captureSource.contains("PrivateFeatureIntegration"))
-        #expect(!captureSource.contains("API"))
     }
 
     @Test func profileOwnsSharingAboveStatisticsWithoutASidebarEntry() throws {
@@ -2781,38 +2594,24 @@ struct SettingsPageRegressionTests {
     }
 
     @MainActor
-    @Test func calendarCountsReflectionsOnceAndAdvancesAcrossMidnight() throws {
+    @Test func calendarAdvancesAcrossMidnight() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
         let today = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 12)))
         let yesterday = today.addingTimeInterval(-60)
-        let record = TranscriptRecord(sessionID: UUID(), startedAt: yesterday, endedAt: yesterday,
-            applicationName: "Fixture", bundleIdentifier: "com.sayall.fixture", source: .unknown,
-            originalTranscript: "fixture", calendar: calendar)
-        func asset(sessionID: UUID) -> RecordingAssetManifest {
-            RecordingAssetManifest(schemaVersion: 1, id: UUID(), sessionID: sessionID,
-                startedAt: record.startedAt, endedAt: record.endedAt,
-                localDateKey: record.localDateKey, timeZoneIdentifier: record.timeZoneIdentifier,
-                source: .unknown, applicationKey: record.applicationKey,
-                applicationName: record.applicationName, bundleIdentifier: record.bundleIdentifier,
-                relativeMediaPath: "fixture.m4a", durationMilliseconds: 1_000,
-                byteCount: 0, sha256: "", format: "m4a")
-        }
         let suite = "RemoteMicTests.CalendarCounts.\(UUID().uuidString)"
         let defaults = try #require(TestUserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
-        let assets = [asset(sessionID: record.sessionID), asset(sessionID: UUID())]
-        let before = StatisticsCalendarDay.recentDays(settings: settings, endingAt: yesterday,
-            calendar: calendar, records: [record], assets: assets)
-        let after = StatisticsCalendarDay.recentDays(settings: settings, endingAt: today,
-            calendar: calendar, records: [record], assets: assets)
+        settings.recordButtonPress(at: yesterday, calendar: calendar)
+        let before = StatisticsCalendarDay.recentDays(settings: settings, endingAt: yesterday, calendar: calendar)
+        let after = StatisticsCalendarDay.recentDays(settings: settings, endingAt: today, calendar: calendar)
         #expect(before.last?.date == calendar.startOfDay(for: yesterday))
-        #expect(before.last?.reflectionCount == 2)
+        #expect(before.last?.buttonPressCount == 1)
         #expect(after.last?.date == today)
-        #expect(after.last?.reflectionCount == 0)
-        #expect(after[180].reflectionCount == 2)
-        #expect(after.reduce(0) { $0 + $1.reflectionCount } == 2)
+        #expect(after.last?.buttonPressCount == 0)
+        #expect(after[180].buttonPressCount == 1)
+        #expect(after.reduce(0) { $0 + $1.buttonPressCount } == 1)
     }
 
     @Test func profileMetricsKeepApprovedWideSingleRowLayout() throws {

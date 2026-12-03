@@ -183,7 +183,6 @@ struct RecordingLimitAndPopoverStateTests {
 
         model.setRecordingLimitReminderEnabled(true)
         #expect(settings.recordingLimitReminderEnabled)
-        model.ensureTranscriptAndRecordingArchivesLoaded()
     }
 
     @Test func hudLayoutDefaultClampingAndMultiMonitorSafety() {

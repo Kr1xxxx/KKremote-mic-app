@@ -1128,8 +1128,6 @@ struct RemoteControlPopoverView: View {
             return localization.text("popover.button.action.disabled")
         case .playPause:
             return localization.text("popover.button.action.play_pause")
-        case .focusInput:
-            return localization.text("popover.button.action.focus_input")
         case .arrowUp:
             return localization.text("popover.button.action.arrow_up")
         case .arrowDown:
@@ -1163,8 +1161,6 @@ struct RemoteControlPopoverView: View {
             return "delete.left"
         case .escape:
             return "escape"
-        case .focusInput:
-            return "character.cursor.ibeam"
         case .playPause:
             return "playpause"
         case .commandUndo:

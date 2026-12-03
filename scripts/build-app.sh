@@ -599,7 +599,6 @@ BIN_DIR="$(run_release_stage app-swift-bin-path 30 \
   --triple "$RELEASE_TRIPLE" \
   --show-bin-path)"
 BIN_PATH="$BIN_DIR/$APP_NAME"
-MCP_HELPER_PATH="$BIN_DIR/SayAllMCP"
 if [[ "$SAYALL_PRIVATE_ARTIFACT_INCLUDED" != "true" ]]; then
   APPLE_REMOTE_AUDIO_HELPER_PATH="$BIN_DIR/AppleRemoteAudioCapture"
   APPLE_REMOTE_HCI_SERVICE_PATH="$BIN_DIR/AppleRemoteHCIService"
@@ -658,9 +657,8 @@ if [[ -e "$APP_DIR" ]]; then
   mv "$APP_DIR" "$TRASH_DESTINATION"
   print "PREVIOUS APP MOVED TO TRASH: $TRASH_DESTINATION"
 fi
-mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Helpers" "$APP_DIR/Contents/Resources"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 test -d "$SPARKLE_FRAMEWORK"
-test -x "$MCP_HELPER_PATH"
 if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
   test -x "$APPLE_REMOTE_AUDIO_HELPER_PATH"
   test -x "$APPLE_REMOTE_HCI_SERVICE_PATH"
@@ -670,10 +668,8 @@ ditto --norsrc --noextattr --noqtn --noacl \
 strip -S -x "$APP_DIR/Contents/MacOS/$APP_NAME"
 install_name_tool -add_rpath @executable_path/../Frameworks \
   "$APP_DIR/Contents/MacOS/$APP_NAME"
-ditto --norsrc --noextattr --noqtn --noacl \
-  "$MCP_HELPER_PATH" "$APP_DIR/Contents/Helpers/SayAllMCP"
-strip -S -x "$APP_DIR/Contents/Helpers/SayAllMCP"
 if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
+  mkdir -p "$APP_DIR/Contents/Helpers"
   ditto --norsrc --noextattr --noqtn --noacl \
     "$APPLE_REMOTE_AUDIO_HELPER_PATH" "$APP_DIR/Contents/Helpers/SayAllAppleRemoteAudioCapture"
   thin_helper_to_release_arch "$APP_DIR/Contents/Helpers/SayAllAppleRemoteAudioCapture"
@@ -992,13 +988,6 @@ run_release_stage app-sanitize-paths 60 \
   python3 "$ROOT/scripts/sanitize-release-paths.py" "$APP_DIR"
 SPARKLE_VERSION_DIR="$APP_DIR/Contents/Frameworks/Sparkle.framework/Versions/B"
 if [[ "$SIGNING_IDENTITY" != "-" ]]; then
-  run_release_stage app-codesign-installer-xpc "$RELEASE_CODESIGN_TIMEOUT_SECONDS" \
-    codesign \
-      --force \
-      --options runtime \
-      --timestamp \
-      --sign "$SIGNING_IDENTITY" \
-      "$APP_DIR/Contents/Helpers/SayAllMCP"
   if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
     codesign \
       --force \
@@ -1025,7 +1014,8 @@ if [[ "$SIGNING_IDENTITY" != "-" ]]; then
       --sign "$SIGNING_IDENTITY" \
       "$APP_DIR/Contents/Frameworks/libopus.0.dylib"
   fi
-  codesign \
+  run_release_stage app-codesign-installer-xpc "$RELEASE_CODESIGN_TIMEOUT_SECONDS" \
+    codesign \
     --force \
     --options runtime \
     --timestamp \
@@ -1071,11 +1061,6 @@ if [[ "$SIGNING_IDENTITY" != "-" ]]; then
 fi
 if [[ "$SIGNING_IDENTITY" == "-" ]]; then
   BUNDLE_IDENTIFIER="$(plutil -extract CFBundleIdentifier raw -o - "$APP_DIR/Contents/Info.plist")"
-  codesign \
-    --force \
-    --timestamp=none \
-    --sign - \
-    "$APP_DIR/Contents/Helpers/SayAllMCP"
   if [[ "$SAYALL_SIRI_REMOTE_INCLUDED" == "true" ]]; then
     codesign \
       --force \

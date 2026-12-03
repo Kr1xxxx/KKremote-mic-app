@@ -1430,9 +1430,6 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
 
     private func showSettingsWindow(initialSection: SettingsSection? = nil) {
         popoverController?.closePopoverIfShown(reason: "settings_opened")
-        if model.settings.isOnboardingComplete {
-            model.ensureTranscriptAndRecordingArchivesLoaded()
-        }
         if settingsWindowController == nil {
             settingsWindowController = makeSettingsWindowController(
                 initialSettingsSection: initialSection

@@ -35,13 +35,11 @@ enum SettingsScreenshotRenderer {
 
     private static let sections: [SettingsSection] = [
         .mapping,
-        .applications,
         .commonPhrases,
         .macros,
         .buttonProfiles,
         .membership,
         .statistics,
-        .transcripts,
         .connection,
         .about,
     ]
@@ -286,31 +284,11 @@ enum SettingsScreenshotRenderer {
             settings.voiceKeyMode = voiceKeyMode
         }
         seedStatisticsForScreenshot(settings)
-        let historyDirectory = outputDirectory.appendingPathComponent(UUID().uuidString)
-        let transcriptStore = TranscriptArchiveStore(
-            rootDirectoryURL: historyDirectory.appendingPathComponent("transcripts")
-        )
-        let recordingStore = RecordingAssetStore(
-            rootDirectoryURL: historyDirectory.appendingPathComponent("recordings")
-        )
-        if ProcessInfo.processInfo.environment["REMOTE_MIC_SETTINGS_SCREENSHOT_MIXED_HISTORY"] == "1" {
-            try seedMixedHistory(transcriptStore: transcriptStore, recordingStore: recordingStore)
-        }
-        if interactive && onlySection == SettingsSection.transcripts.rawValue {
-            // Give interactive review a disposable record without accessing user history.
-            try transcriptStore.append(TranscriptRecord(
-                sessionID: UUID(), startedAt: Date().addingTimeInterval(-2), endedAt: Date(),
-                applicationName: "SayAll", bundleIdentifier: "com.sayall.screenshot",
-                source: .unknown, originalTranscript: "SayAll UI review"
-            ))
-        }
         let model = BridgeAppModel(
             settings: settings,
             membershipFeature: mappingScenario == nil && membershipAccess == nil
                 ? MembershipFeatureIntegration()
-                : MembershipFeatureIntegration(configuration: nil),
-            transcriptArchiveStore: transcriptStore,
-            recordingAssetStore: recordingStore
+                : MembershipFeatureIntegration(configuration: nil)
         )
         model.configureSettingsScreenshotDefaults()
         if let rawModel = ProcessInfo.processInfo.environment[
@@ -660,55 +638,6 @@ enum SettingsScreenshotRenderer {
             ))
         default:
             return
-        }
-    }
-
-    private static func seedMixedHistory(
-        transcriptStore: TranscriptArchiveStore,
-        recordingStore: RecordingAssetStore
-    ) throws {
-        let calendar = Calendar.current
-        let now = Date()
-        for day in 0..<4 {
-            guard let date = calendar.date(byAdding: .day, value: -day, to: now) else { continue }
-            let sessionID = UUID()
-            if day != 2 {
-                try transcriptStore.append(TranscriptRecord(
-                    sessionID: sessionID,
-                    startedAt: date.addingTimeInterval(-120),
-                    endedAt: date.addingTimeInterval(-60),
-                    applicationName: "Notes", bundleIdentifier: "com.apple.Notes",
-                    source: .bluetoothRemote, originalTranscript: "日期排序测试 / Date order fixture",
-                    calendar: calendar
-                ))
-            }
-            for audioSessionID in day == 0 ? [sessionID, UUID()] : [UUID()] {
-                let draft = try recordingStore.begin(sessionID: audioSessionID,
-                    startedAt: date.addingTimeInterval(-30), source: .bluetoothRemote, calendar: calendar)
-                let writer = try VoiceRecordingWriter(url: draft.temporaryMediaURL)
-                writer.append(samples: Array(repeating: Int16(0), count: 16_000))
-                let finished = DispatchSemaphore(value: 0)
-                writer.finish { _ in finished.signal() }
-                guard finished.wait(timeout: .now() + 3) == .success else {
-                    throw RecordingAssetStoreError.invalidAsset
-                }
-                _ = try recordingStore.commit(draft: draft, endedAt: date.addingTimeInterval(-29),
-                    mediaURL: draft.temporaryMediaURL,
-                    applicationName: "Notes", bundleIdentifier: "com.apple.Notes")
-            }
-        }
-        if ProcessInfo.processInfo.environment[
-            "REMOTE_MIC_SETTINGS_SCREENSHOT_OLDER_HISTORY"
-        ] == "1",
-            let olderDate = calendar.date(byAdding: .day, value: -8, to: now) {
-            try transcriptStore.append(TranscriptRecord(
-                sessionID: UUID(),
-                startedAt: olderDate.addingTimeInterval(-60),
-                endedAt: olderDate,
-                applicationName: "Notes", bundleIdentifier: "com.apple.Notes",
-                source: .bluetoothRemote, originalTranscript: "更早记录测试 / Older history fixture",
-                calendar: calendar
-            ))
         }
     }
 

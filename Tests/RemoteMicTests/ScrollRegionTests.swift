@@ -164,23 +164,16 @@ struct ScrollRegionTests {
         #expect(profile.scrollRegionTarget == nil)
     }
 
-    @Test func profileKeepsScrollRegionSeparateFromInputTarget() throws {
-        let focusTarget = AccessibilityFocusTarget(
-            role: "AXTextArea", identifier: "composer", title: "", description: "",
-            help: "", placeholder: "", context: "", windowTitle: "", normalizedFrame: nil
-        )
+    @Test func profileRoundTripsScrollRegionTarget() throws {
         let scrollTarget = target(role: "AXScrollArea", identifier: "content")
         let profile = CustomApplicationProfile(
             displayName: "App",
             bundleIdentifier: "com.example.app",
             applicationPath: "/Applications/App.app",
-            focusStrategy: .recordedAccessibility,
-            accessibilityTarget: focusTarget,
             scrollRegionTarget: scrollTarget
         )
         let data = try JSONEncoder().encode(profile)
         let decoded = try JSONDecoder().decode(CustomApplicationProfile.self, from: data)
-        #expect(decoded.accessibilityTarget == focusTarget)
         #expect(decoded.scrollRegionTarget == scrollTarget)
     }
 

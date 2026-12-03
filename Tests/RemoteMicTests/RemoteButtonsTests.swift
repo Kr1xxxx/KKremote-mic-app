@@ -238,17 +238,6 @@ struct RemoteButtonsTests {
         #expect(Set(ButtonAction.allCases.compactMap(\.presetApplication)) == Set(PresetApplication.allCases))
     }
 
-    @Test func onlySupportedApplicationsHaveAutomaticFocusStrategies() {
-        #expect(PresetApplication.codex.focusStrategy == .accessibilityComposer)
-        #expect(PresetApplication.workBuddy.focusStrategy == .accessibilityComposer)
-        #expect(PresetApplication.claude.focusStrategy == .accessibilityComposer)
-        #expect(PresetApplication.dimAgent.focusStrategy == .accessibilityComposer)
-        #expect(PresetApplication.cmux.focusStrategy == .cmuxSurfaceAPI)
-        #expect(PresetApplication.allCases.filter { $0.focusStrategy == nil } == [
-            .remoteMic, .weChat, .cursor, .xcode, .slack, .weCom, .neteaseMusic, .chrome, .safari, .zed,
-        ])
-    }
-
     @Test func remoteMicApplicationActionIsAlwaysAvailable() {
         let localization = LocalizationStore(settings: AppSettings(defaults: .standard))
         #expect(PresetApplication.installedBundleIdentifiers.contains(
@@ -363,7 +352,6 @@ struct RemoteButtonsTests {
         // 自定义快捷键拥有紧接基础按键的独立分类。
         #expect(ButtonAction.customShortcut.category == .customShortcuts)
         #expect(Array(ButtonActionCategory.allCases.prefix(2)) == [.basicKeys, .customShortcuts])
-        #expect(ButtonAction.focusInput.category == .custom)
         // 组合动作是独立分类，和「常用语」同级。
         #expect(ButtonAction.combinationAction.category == .combinations)
         #expect(ButtonAction.openCustomApplication.category == .applications)
@@ -374,7 +362,10 @@ struct RemoteButtonsTests {
             current: .disabled, experimentalContinuousRecordingEnabled: false
         ).filter { $0.category == .applications }
         #expect(applications.last == .openCustomApplication)
-        #expect(Set(ButtonAction.allCases.map(\.category)) == Set(ButtonActionCategory.allCases))
+        #expect(
+            Set(ButtonAction.allCases.map(\.category))
+                == Set(ButtonActionCategory.allCases).subtracting([.custom])
+        )
     }
 
     @Test func mouseMoveActionsHaveTheirOwnCategoryAndRepeat() throws {
@@ -441,91 +432,6 @@ struct RemoteButtonsTests {
         #expect(!ConfiguredButtonAction(action: .customShortcut, shortcut: commandBackspace).allowsSingleClickRepeat)
     }
 
-    @Test func electronComposerFocusWaitsLongEnoughForTheManualAccessibilityTree() {
-        // 真机上 Electron 收到 AXManualAccessibility 后约 1~2 秒才建好 web 内容树。
-        #expect(KeyboardInjector.manualAccessibilityAttribute == "AXManualAccessibility")
-        #expect(KeyboardInjector.enhancedUserInterfaceAttribute == "AXEnhancedUserInterface")
-        #expect(KeyboardInjector.composerFocusMaximumAttempts == 12)
-        #expect(KeyboardInjector.composerFocusRetryMilliseconds == 250)
-        let retryWindow =
-            (KeyboardInjector.composerFocusMaximumAttempts - 1) *
-            KeyboardInjector.composerFocusRetryMilliseconds
-        #expect(retryWindow >= 2_000)
-    }
-
-    @Test func manualAccessibilityFailuresAreNamedAndLoggedOnlyWhenTheyAddInformation() {
-        #expect(KeyboardInjector.manualAccessibilityResultName(.success) == "success")
-        #expect(
-            KeyboardInjector.manualAccessibilityResultName(.attributeUnsupported)
-                == "attribute_unsupported"
-        )
-        #expect(KeyboardInjector.manualAccessibilityResultName(.cannotComplete) == "cannot_complete")
-        #expect(KeyboardInjector.manualAccessibilityResultName(.apiDisabled) == "api_disabled")
-        #expect(KeyboardInjector.manualAccessibilityResultName(.actionUnsupported).hasPrefix("error_"))
-
-        // Chromium 私有属性成功时不尝试降级；只有 attribute_unsupported 才会走
-        // AXEnhancedUserInterface，日志必须说明是哪个属性回答的。
-        #expect(KeyboardInjector.manualAccessibilityResultToken(
-            primary: .success,
-            fallback: nil
-        ) == "success")
-        #expect(KeyboardInjector.manualAccessibilityResultToken(
-            primary: .attributeUnsupported,
-            fallback: .success
-        ) == "fallback_enhanced_success")
-        #expect(KeyboardInjector.manualAccessibilityResultToken(
-            primary: .attributeUnsupported,
-            fallback: .cannotComplete
-        ) == "fallback_enhanced_cannot_complete")
-        #expect(KeyboardInjector.manualAccessibilityResultToken(
-            primary: .attributeUnsupported,
-            fallback: .attributeUnsupported
-        ) == "fallback_enhanced_attribute_unsupported")
-        #expect(KeyboardInjector.manualAccessibilityResultToken(
-            primary: .cannotComplete,
-            fallback: nil
-        ) == "cannot_complete")
-
-        #expect(KeyboardInjector.manualAccessibilityEffectiveResult(
-            primary: .success,
-            fallback: nil
-        ) == .success)
-        #expect(KeyboardInjector.manualAccessibilityEffectiveResult(
-            primary: .attributeUnsupported,
-            fallback: .success
-        ) == .success)
-        #expect(KeyboardInjector.manualAccessibilityEffectiveResult(
-            primary: .attributeUnsupported,
-            fallback: .attributeUnsupported
-        ) == .attributeUnsupported)
-        #expect(KeyboardInjector.manualAccessibilityEffectiveResult(
-            primary: .cannotComplete,
-            fallback: nil
-        ) == .cannotComplete)
-
-        // 首次尝试总是记录一行，之后只记录第一次真正建树成功。
-        #expect(KeyboardInjector.shouldLogManualAccessibility(
-            result: .attributeUnsupported,
-            attempt: 0,
-            alreadyLoggedSuccess: false
-        ))
-        #expect(!KeyboardInjector.shouldLogManualAccessibility(
-            result: .attributeUnsupported,
-            attempt: 4,
-            alreadyLoggedSuccess: false
-        ))
-        #expect(KeyboardInjector.shouldLogManualAccessibility(
-            result: .success,
-            attempt: 4,
-            alreadyLoggedSuccess: false
-        ))
-        #expect(!KeyboardInjector.shouldLogManualAccessibility(
-            result: .success,
-            attempt: 4,
-            alreadyLoggedSuccess: true
-        ))
-    }
-
     @Test func scrollActionsStayWithTheBasicKeysAndKeepRepeatingWhileHeld() {
         #expect(ButtonAction.scrollUp.category == .basicKeys)
         #expect(ButtonAction.scrollDown.category == .basicKeys)
@@ -541,59 +447,6 @@ struct RemoteButtonsTests {
         ))
         #expect(HIDRemoteTiming.repeatIntervalMilliseconds(for: .up) == 100)
         #expect(HIDRemoteTiming.repeatIntervalMilliseconds(for: .down) == 100)
-    }
-
-    @Test func focusInputIsANonRepeatingCustomAction() {
-        #expect(ButtonAction.focusInput.category == .custom)
-        #expect(!ButtonAction.focusInput.allowsRepeat)
-        #expect(ButtonAction(rawValue: "focusInput") == .focusInput)
-    }
-
-    @Test func focusInputUsesFrontmostComposerFocuser() {
-        var called = false
-        let handled = KeyboardInjector.send(
-            .focusInput,
-            frontmostComposerFocuser: { completion in
-                called = true
-                completion(true)
-                return true
-            },
-            accessibilityTrusted: { true }
-        )
-
-        #expect(handled)
-        #expect(called)
-    }
-
-    @Test func focusInputReportsFinalComposerResultThroughCompletion() {
-        var results: [Bool] = []
-        let handled = KeyboardInjector.send(
-            .focusInput,
-            frontmostComposerFocuser: { completion in
-                completion(false)
-                return true
-            },
-            accessibilityTrusted: { true },
-            completion: { results.append($0) }
-        )
-
-        #expect(handled)
-        #expect(results == [false])
-    }
-
-    @Test func focusInputRequiresAccessibilityPermission() {
-        var called = false
-        let handled = KeyboardInjector.send(
-            .focusInput,
-            frontmostComposerFocuser: { _ in
-                called = true
-                return true
-            },
-            accessibilityTrusted: { false }
-        )
-
-        #expect(!handled)
-        #expect(!called)
     }
 
     @Test func scrollActionsKeepTheirStoredIdentifiers() throws {
@@ -3539,28 +3392,15 @@ struct RemoteButtonsTests {
         #expect(deniedResults == [false])
     }
 
-    @Test func customApplicationLaunchUsesTheSelectedProfileAndFocusStrategy() {
+    @Test func customApplicationLaunchUsesTheSelectedProfile() {
         let profile = CustomApplicationProfile(
             displayName: "Example Agent",
             bundleIdentifier: "com.example.agent",
-            applicationPath: "/Applications/Example Agent.app",
-            focusStrategy: .recordedAccessibility,
-            accessibilityTarget: AccessibilityFocusTarget(
-                role: "AXTextArea",
-                identifier: "composer",
-                title: "",
-                description: "Message input",
-                help: "",
-                placeholder: "Ask anything",
-                context: "conversation composer",
-                windowTitle: "Example Agent",
-                normalizedFrame: nil
-            )
+            applicationPath: "/Applications/Example Agent.app"
         )
         let applicationURL = URL(fileURLWithPath: profile.applicationPath)
         var openedProfile: CustomApplicationProfile?
-        var focusedProfile: CustomApplicationProfile?
-        var focusedPID: pid_t?
+        var completedResult: Bool?
 
         #expect(KeyboardInjector.send(
             .openCustomApplication,
@@ -3571,112 +3411,16 @@ struct RemoteButtonsTests {
                 openedProfile = application
                 completion(4_242, nil)
             },
-            customApplicationFocuser: { application, processIdentifier, _ in
-                focusedProfile = application
-                focusedPID = processIdentifier
-            }
+            completion: { completedResult = $0 }
         ))
         #expect(openedProfile == profile)
-        #expect(focusedProfile == profile)
-        #expect(focusedPID == 4_242)
-    }
-
-    @Test func anonymousComposerLearningRetainsItsKnownWindowContext() {
-        let context = KeyboardInjector.recordedAccessibilityContext(
-            ancestorParts: [], windowSemanticText: "WorkBuddy")
-        let target = AccessibilityFocusTarget(role: "AXTextArea", identifier: "", title: "",
-            description: "", help: "", placeholder: "", context: context, windowTitle: "WorkBuddy",
-            normalizedFrame: .init(x: 0.2, y: 0.7, width: 0.7, height: 0.15))
-        let candidate = KeyboardInjector.AccessibilityTextCandidate(role: "AXTextArea",
-            identifier: "", title: "", description: "", help: "", placeholder: "",
-            context: "WorkBuddy WorkBuddy", frame: CGRect(x: 200, y: 560, width: 700, height: 120),
-            enabled: true)
-        #expect(!context.isEmpty)
-        #expect(KeyboardInjector.recordedAccessibilityCandidateScore(candidate, target: target,
-            windowTitle: "WorkBuddy", windowFrame: CGRect(x: 0, y: 0, width: 1000, height: 800)) != nil)
-        #expect(KeyboardInjector.recordedAccessibilityContext(
-            ancestorParts: ["conversation composer"], windowSemanticText: "WorkBuddy") == "conversation composer")
-        #expect(KeyboardInjector.recordedAccessibilityContext(
-            ancestorParts: [], windowSemanticText: "").isEmpty)
-    }
-
-    @Test func recordedAccessibilityMatchingPrefersRecordedSemanticsAndRejectsSensitiveFields() {
-        let target = AccessibilityFocusTarget(
-            role: "AXTextArea",
-            identifier: "prompt-editor",
-            title: "",
-            description: "Message input",
-            help: "",
-            placeholder: "Ask anything",
-            context: "conversation composer",
-            windowTitle: "Agent",
-            normalizedFrame: NormalizedAccessibilityFrame(
-                x: 0.2,
-                y: 0.7,
-                width: 0.7,
-                height: 0.15
-            )
-        )
-        let exact = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextArea",
-            identifier: "prompt-editor",
-            title: "",
-            description: "Message input",
-            help: "",
-            placeholder: "Ask anything",
-            context: "conversation composer",
-            frame: CGRect(x: 200, y: 560, width: 700, height: 120),
-            enabled: true
-        )
-        let unrelated = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextArea",
-            identifier: "notes",
-            title: "Notes",
-            description: "",
-            help: "",
-            placeholder: "Write notes",
-            context: "sidebar notes",
-            frame: CGRect(x: 20, y: 80, width: 240, height: 500),
-            enabled: true
-        )
-        let password = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextArea",
-            identifier: "prompt-editor",
-            title: "Password",
-            description: "Message input",
-            help: "",
-            placeholder: "Ask anything",
-            context: "secret token",
-            frame: exact.frame,
-            enabled: true
-        )
-        let windowFrame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
-        let exactScore = KeyboardInjector.recordedAccessibilityCandidateScore(
-            exact,
-            target: target,
-            windowTitle: "Agent",
-            windowFrame: windowFrame
-        )
-        let unrelatedScore = KeyboardInjector.recordedAccessibilityCandidateScore(
-            unrelated,
-            target: target,
-            windowTitle: "Agent",
-            windowFrame: windowFrame
-        )
-        #expect(exactScore != nil)
-        #expect(exactScore ?? 0 > unrelatedScore ?? 0)
-        #expect(KeyboardInjector.recordedAccessibilityCandidateScore(
-            password,
-            target: target,
-            windowTitle: "Agent",
-            windowFrame: windowFrame
-        ) == nil)
+        #expect(completedResult == true)
     }
 
     @Test func applicationLaunchFailureIsHandledWithoutPermissionFailure() {
         struct LaunchFailure: Error {}
         var attemptedApplication: PresetApplication?
-        var focusAttempted = false
+        var completedResult: Bool?
 
         let handled = KeyboardInjector.send(
             .openCodex,
@@ -3685,13 +3429,13 @@ struct RemoteButtonsTests {
                 attemptedApplication = application
                 completion(nil, LaunchFailure())
             },
-            applicationFocuser: { _, _, _, _ in focusAttempted = true },
-            frontmostApplication: { nil }
+            frontmostApplication: { nil },
+            completion: { completedResult = $0 }
         )
 
         #expect(handled)
         #expect(attemptedApplication == .codex)
-        #expect(!focusAttempted)
+        #expect(completedResult == false)
     }
 
     @Test func openingSayAllReopensItsWindowEvenWhenAlreadyFrontmost() {
@@ -3712,11 +3456,10 @@ struct RemoteButtonsTests {
         #expect(opened == .remoteMic)
     }
 
-    @Test func alreadyFrontmostPresetApplicationSkipsReactivationAndFocusesRunningInstance() {
+    @Test func alreadyFrontmostPresetApplicationSkipsReactivation() {
         let applicationURL = URL(fileURLWithPath: "/Applications/WorkBuddy.app")
         var openerCalled = false
-        var focusedURL: URL?
-        var focusedPID: pid_t?
+        var completedResult: Bool?
 
         let handled = KeyboardInjector.send(
             .openWorkBuddy,
@@ -3725,30 +3468,24 @@ struct RemoteButtonsTests {
                 openerCalled = true
                 completion(nil, nil)
             },
-            applicationFocuser: { url, _, processIdentifier, _ in
-                focusedURL = url
-                focusedPID = processIdentifier
-            },
-            frontmostApplication: { (bundleIdentifier: PresetApplication.workBuddy.bundleIdentifier, processIdentifier: pid_t(4_244)) }
+            frontmostApplication: { (bundleIdentifier: PresetApplication.workBuddy.bundleIdentifier, processIdentifier: pid_t(4_244)) },
+            completion: { completedResult = $0 }
         )
 
         #expect(handled)
         #expect(!openerCalled)
-        #expect(focusedURL == applicationURL)
-        #expect(focusedPID == 4_244)
+        #expect(completedResult == true)
     }
 
-    @Test func alreadyFrontmostCustomApplicationSkipsReactivationAndFocusesRunningInstance() {
+    @Test func alreadyFrontmostCustomApplicationSkipsReactivation() {
         let profile = CustomApplicationProfile(
             displayName: "Example Agent",
             bundleIdentifier: "com.example.agent",
-            applicationPath: "/Applications/Example Agent.app",
-            focusStrategy: .recordedAccessibility,
-            accessibilityTarget: nil
+            applicationPath: "/Applications/Example Agent.app"
         )
         let applicationURL = URL(fileURLWithPath: profile.applicationPath)
         var openerCalled = false
-        var focusedPID: pid_t?
+        var completedResult: Bool?
 
         #expect(KeyboardInjector.send(
             .openCustomApplication,
@@ -3759,554 +3496,19 @@ struct RemoteButtonsTests {
                 openerCalled = true
                 completion(nil, nil)
             },
-            customApplicationFocuser: { _, processIdentifier, _ in
-                focusedPID = processIdentifier
-            }
+            completion: { completedResult = $0 }
         ))
         #expect(!openerCalled)
-        #expect(focusedPID == 4_242)
+        #expect(completedResult == true)
     }
 
-    @Test func successfulComposerApplicationLaunchesPassURLApplicationAndPIDToFocuser() {
-        let cases: [(ButtonAction, PresetApplication, pid_t)] = [
-            (.openCodex, .codex, 4_242),
-            (.openWorkBuddy, .workBuddy, 4_244),
-            (.openClaude, .claude, 4_243),
-        ]
-
-        for (action, expectedApplication, expectedProcessIdentifier) in cases {
-            let applicationURL = URL(fileURLWithPath: "/Applications/\(expectedApplication.rawValue).app")
-            var focusedApplication: PresetApplication?
-            var focusedURL: URL?
-            var focusedProcessIdentifier: pid_t?
-
-            let handled = KeyboardInjector.send(
-                action,
-                applicationURL: { _ in applicationURL },
-                applicationOpener: { _, _, completion in completion(expectedProcessIdentifier, nil) },
-                applicationFocuser: { url, application, processIdentifier, _ in
-                    focusedURL = url
-                    focusedApplication = application
-                    focusedProcessIdentifier = processIdentifier
-                },
-                frontmostApplication: { nil }
-            )
-
-            #expect(handled)
-            #expect(focusedURL == applicationURL)
-            #expect(focusedApplication == expectedApplication)
-            #expect(focusedProcessIdentifier == expectedProcessIdentifier)
-        }
-    }
-
-    @Test func applicationsWithoutFocusStrategyOnlyActivate() {
-        var focusAttempted = false
-        #expect(KeyboardInjector.send(
-            .openSafari,
-            applicationURL: { _ in URL(fileURLWithPath: "/Applications/Safari.app") },
-            applicationOpener: { _, _, completion in completion(123, nil) },
-            applicationFocuser: { _, _, _, _ in focusAttempted = true },
-            frontmostApplication: { nil }
-        ))
-        #expect(!focusAttempted)
-    }
-
-    @Test func newerApplicationFocusRequestInvalidatesOlderRequest() {
-        let gate = ApplicationFocusRequestGate()
-        let first = gate.begin()
-        #expect(gate.isCurrent(first))
-
-        let second = gate.begin()
-        #expect(!gate.isCurrent(first))
-        #expect(gate.isCurrent(second))
-    }
-
-    @Test func composerCandidateRankingAllowsSearchAndTerminalButRejectsSensitiveFields() {
-        let windowFrame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
-        let candidates = [
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextField",
-                identifier: "global-search",
-                title: "Search",
-                description: "",
-                help: "",
-                placeholder: "Search conversations",
-                context: "",
-                frame: CGRect(x: 100, y: 60, width: 500, height: 36),
-                enabled: true
-            ),
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextField",
-                identifier: "api-key",
-                title: "",
-                description: "",
-                help: "",
-                placeholder: "API Key",
-                context: "Settings",
-                frame: CGRect(x: 100, y: 500, width: 700, height: 36),
-                enabled: true
-            ),
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextArea",
-                identifier: "prompt-editor",
-                title: "",
-                description: "Message input",
-                help: "",
-                placeholder: "Ask anything",
-                context: "conversation composer",
-                frame: CGRect(x: 100, y: 620, width: 800, height: 120),
-                enabled: true
-            ),
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextArea",
-                identifier: "notes",
-                title: "",
-                description: "",
-                help: "",
-                placeholder: "",
-                context: "",
-                frame: CGRect(x: 100, y: 100, width: 800, height: 300),
-                enabled: true
-            ),
-        ]
-
-        #expect(KeyboardInjector.bestComposerCandidateIndex(candidates, windowFrame: windowFrame) == 2)
-        #expect(KeyboardInjector.composerCandidateScore(candidates[0], windowFrame: windowFrame) != nil)
-        #expect(KeyboardInjector.composerCandidateScore(candidates[1], windowFrame: windowFrame) == nil)
-
-        let terminal = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextArea",
-            identifier: "terminal-input",
-            title: "Terminal",
-            description: "Shell console",
-            help: "",
-            placeholder: "",
-            context: "terminal panel",
-            frame: CGRect(x: 50, y: 200, width: 900, height: 500),
-            enabled: true
-        )
-        #expect(KeyboardInjector.composerCandidateScore(terminal, windowFrame: windowFrame) != nil)
-
-        let settingsField = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextField",
-            identifier: "settings-value",
-            title: "Settings",
-            description: "Preferences",
-            help: "",
-            placeholder: "Value",
-            context: "",
-            frame: CGRect(x: 100, y: 500, width: 700, height: 36),
-            enabled: true
-        )
-        #expect(KeyboardInjector.composerCandidateScore(settingsField, windowFrame: windowFrame) != nil)
-    }
-
-    @Test func anonymousWorkBuddyComposerNeedsNoLearnedTarget() {
-        let windowFrame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
-        let candidates = [
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextField", identifier: "", title: "", description: "",
-                help: "", placeholder: "搜索", context: "WorkBuddy",
-                frame: CGRect(x: 100, y: 60, width: 500, height: 36), enabled: true
-            ),
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextArea", identifier: "", title: "", description: "",
-                help: "", placeholder: "", context: "WorkBuddy WorkBuddy",
-                frame: CGRect(x: 200, y: 560, width: 700, height: 120), enabled: true
-            ),
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextArea", identifier: "", title: "", description: "",
-                help: "", placeholder: "API Key", context: "WorkBuddy",
-                frame: CGRect(x: 200, y: 560, width: 700, height: 120), enabled: true
-            ),
-        ]
-        #expect(KeyboardInjector.bestComposerCandidateIndex(candidates, windowFrame: windowFrame) == 1)
-        #expect(KeyboardInjector.composerCandidateScore(candidates[2], windowFrame: windowFrame) == nil)
-    }
-
-    /// DimAgent 的输入框与滚动区域都随 App 发布：用户不学习也能用。
-    @Test func dimAgentShipsBuiltInInputTargetAndScrollRegion() throws {
-        let target = try #require(
-            AccessibilityFocusPreset.target(for: PresetApplication.dimAgent.bundleIdentifier)
-        )
-        #expect(target.role == "AXTextArea")
-        #expect(target.normalizedFrame != nil)
-        #expect(AccessibilityFocusPreset.target(for: "com.example.unknown") == nil)
-
+    /// DimAgent 的滚动区域随 App 发布：用户不学习也能用。
+    @Test func dimAgentShipsBuiltInScrollRegion() throws {
         let region = try #require(
             ScrollRegionPreset.rule(for: PresetApplication.dimAgent.bundleIdentifier)
         )
         #expect(region.placement == .windowRect)
         #expect(region.strategy == .lineWheel)
-    }
-
-    /// 内置记录必须能被现有的记录匹配路径命中；否则「内置」只是一张不会被读到的表。
-    @Test func builtInDimAgentTargetMatchesTheRecordedGeometry() throws {
-        let windowFrame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
-        let target = try #require(
-            AccessibilityFocusPreset.target(for: PresetApplication.dimAgent.bundleIdentifier)
-        )
-        let normalized = try #require(target.normalizedFrame)
-        let candidate = KeyboardInjector.AccessibilityTextCandidate(
-            role: target.role,
-            identifier: "",
-            title: "",
-            description: "",
-            help: "",
-            placeholder: "",
-            context: target.context,
-            frame: CGRect(
-                x: normalized.x * windowFrame.width,
-                y: normalized.y * windowFrame.height,
-                width: normalized.width * windowFrame.width,
-                height: normalized.height * windowFrame.height
-            ),
-            enabled: true
-        )
-        #expect(KeyboardInjector.recordedAccessibilityCandidateScore(
-            candidate,
-            target: target,
-            windowTitle: target.windowTitle,
-            windowFrame: windowFrame
-        ) != nil)
-
-        // 同窗口里位置不同的另一个输入框不得抢走记录。
-        let decoy = KeyboardInjector.AccessibilityTextCandidate(
-            role: target.role,
-            identifier: "",
-            title: "",
-            description: "",
-            help: "",
-            placeholder: "",
-            context: target.context,
-            frame: CGRect(x: 200, y: 120, width: 740, height: 60),
-            enabled: true
-        )
-        let recordedScore = try #require(KeyboardInjector.recordedAccessibilityCandidateScore(
-            candidate,
-            target: target,
-            windowTitle: target.windowTitle,
-            windowFrame: windowFrame
-        ))
-        let decoyScore = KeyboardInjector.recordedAccessibilityCandidateScore(
-            decoy,
-            target: target,
-            windowTitle: target.windowTitle,
-            windowFrame: windowFrame
-        ) ?? 0
-        #expect(recordedScore - decoyScore >= 40)
-    }
-
-    /// 记录失效时回退到 composer 启发式：DimAgent 的无语义输入框也要能被扫到。
-    @Test func dimAgentComposerIsReachableWithoutAnyLearnedTarget() {
-        let windowFrame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
-        let candidates = [
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextField", identifier: "", title: "", description: "",
-                help: "", placeholder: "搜索", context: "DimAgent",
-                frame: CGRect(x: 120, y: 60, width: 480, height: 32), enabled: true
-            ),
-            KeyboardInjector.AccessibilityTextCandidate(
-                role: "AXTextArea", identifier: "", title: "", description: "",
-                help: "", placeholder: "", context: "DimAgent",
-                frame: CGRect(x: 232, y: 634, width: 738, height: 61), enabled: true
-            ),
-        ]
-        #expect(KeyboardInjector.bestComposerCandidateIndex(candidates, windowFrame: windowFrame) == 1)
-    }
-
-    @Test func codexComposerSemanticsAndTraversalPriorityReachTheVisibleEditor() {
-        let codexComposer = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextArea",
-            identifier: "",
-            title: "Message ChatGPT",
-            description: "",
-            help: "",
-            placeholder: "Message ChatGPT",
-            context: "",
-            frame: nil,
-            enabled: true
-        )
-        #expect(KeyboardInjector.composerCandidateScore(codexComposer, windowFrame: nil) == 120)
-
-        let windowFrame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
-        let transcriptPriority = KeyboardInjector.accessibilityTraversalPriority(
-            role: "AXGroup",
-            frame: CGRect(x: 200, y: 80, width: 700, height: 520),
-            windowFrame: windowFrame
-        )
-        let composerPriority = KeyboardInjector.accessibilityTraversalPriority(
-            role: "AXTextArea",
-            frame: CGRect(x: 200, y: 650, width: 700, height: 100),
-            windowFrame: windowFrame
-        )
-        #expect(composerPriority > transcriptPriority)
-        #expect(KeyboardInjector.maximumAccessibilityTraversalCount > 1_500)
-        #expect(KeyboardInjector.accessibilityChildAttributes == [
-            "AXChildrenInNavigationOrder", "AXVisibleChildren", "AXContents", "AXChildren",
-        ])
-    }
-
-    @Test func cmuxTerminalRankingRequiresItsExplicitEditableAccessibilityElement() {
-        let windowFrame = CGRect(x: 0, y: 0, width: 1_000, height: 800)
-        let sidebar = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextArea",
-            identifier: "sidebar-note",
-            title: "Terminal notes",
-            description: "",
-            help: "",
-            placeholder: "",
-            context: "sidebar",
-            frame: CGRect(x: 800, y: 100, width: 180, height: 500),
-            enabled: true,
-            selectedContext: true
-        )
-        let terminal = KeyboardInjector.AccessibilityTextCandidate(
-            role: "AXTextArea",
-            identifier: "",
-            title: "",
-            description: "",
-            help: "Terminal content area",
-            placeholder: "",
-            context: "",
-            frame: CGRect(x: 100, y: 100, width: 680, height: 600),
-            enabled: true,
-            selectedContext: true
-        )
-
-        #expect(KeyboardInjector.cmuxTerminalCandidateScore(sidebar, windowFrame: windowFrame) == nil)
-        #expect(KeyboardInjector.bestCmuxTerminalCandidateIndex(
-            [sidebar, terminal],
-            windowFrame: windowFrame
-        ) == 1)
-    }
-
-    @Test func cmuxFocusRequiresTheApplicationFocusedElementToMatchTheTerminal() {
-        #expect(!KeyboardInjector.accessibilityFocusIsConfirmed(
-            elementFocused: true,
-            applicationFocusedElementMatches: false,
-            requiresApplicationFocusedElement: true
-        ))
-        #expect(KeyboardInjector.accessibilityFocusIsConfirmed(
-            elementFocused: false,
-            applicationFocusedElementMatches: true,
-            requiresApplicationFocusedElement: true
-        ))
-        #expect(KeyboardInjector.accessibilityFocusIsConfirmed(
-            elementFocused: true,
-            applicationFocusedElementMatches: false,
-            requiresApplicationFocusedElement: false
-        ))
-    }
-
-    @Test func composerCaretStoreRemembersOffsetsPerBundle() {
-        let store = ComposerCaretStore()
-        #expect(store.rememberedRange(forKey: "com.example.app") == nil)
-        store.remember(CFRange(location: 12, length: 0), forKey: "com.example.app")
-        let remembered = store.rememberedRange(forKey: "com.example.app")
-        #expect(remembered?.location == 12 && remembered?.length == 0)
-        // 非法偏移不记忆，避免恢复时制造越界写。
-        store.remember(CFRange(location: -1, length: 0), forKey: "com.example.other")
-        #expect(store.rememberedRange(forKey: "com.example.other") == nil)
-        // 同一 App 手动移动光标后覆盖旧记忆。
-        store.remember(CFRange(location: 30, length: 0), forKey: "com.example.app")
-        let updated = store.rememberedRange(forKey: "com.example.app")
-        #expect(updated?.location == 30 && updated?.length == 0)
-    }
-
-    @Test func composerCaretUsesTheStandardEndOfDocumentKey() {
-        // Cmd+Down 是 macOS 文本域“移到文档末尾”的标准键，空输入框下是天然无操作，
-        // 不依赖各宿主不可信的 AXNumberOfCharacters，也不写入选区。
-        #expect(KeyboardInjector.composerCaretEndKey.keyCode == 125)
-        #expect(KeyboardInjector.composerCaretEndKey.flags == .maskCommand)
-    }
-
-    @Test func cmuxFocusRecoveryUsesCmuxOwnedForceFocusShortcuts() {
-        let terminalFrame = CGRect(x: 300, y: 100, width: 600, height: 600)
-        let textBoxFrame = CGRect(x: 320, y: 620, width: 560, height: 60)
-        let leftSidebarFrame = CGRect(x: 40, y: 100, width: 240, height: 600)
-        let rightSidebarFrame = CGRect(x: 920, y: 100, width: 240, height: 600)
-
-        #expect(KeyboardInjector.cmuxFocusRecoveryShortcutKeyCode(
-            focusedRole: "AXTextArea", focusedFrame: textBoxFrame, terminalFrame: terminalFrame
-        ) == 0)
-        #expect(KeyboardInjector.cmuxFocusRecoveryShortcutKeyCode(
-            focusedRole: "AXOutline", focusedFrame: rightSidebarFrame, terminalFrame: terminalFrame
-        ) == 14)
-        #expect(KeyboardInjector.cmuxFocusRecoveryShortcutKeyCode(
-            focusedRole: "AXTable", focusedFrame: leftSidebarFrame, terminalFrame: terminalFrame
-        ) == nil)
-        #expect(KeyboardInjector.cmuxFocusRecoveryShortcutKeyCode(
-            focusedRole: "AXWindow", focusedFrame: nil, terminalFrame: terminalFrame
-        ) == nil)
-    }
-
-    @Test func liveCmuxFrontmostFocusUsesTheProductionOpenAction() async throws {
-        guard ProcessInfo.processInfo.environment["REMOTEMIC_LIVE_CMUX_TEST"] == "1" else { return }
-        let application = try #require(
-            NSRunningApplication.runningApplications(withBundleIdentifier: PresetApplication.cmux.bundleIdentifier).first
-        )
-        #expect(KeyboardInjector.send(.openCmux))
-        try await Task.sleep(for: .seconds(2))
-        #expect(KeyboardInjector.cmuxTerminalIsApplicationFocused(
-            processIdentifier: application.processIdentifier
-        ))
-    }
-
-    @Test func liveWorkBuddyFocusUsesTheProductionOpenActionWithoutLearning() async throws {
-        guard ProcessInfo.processInfo.environment["REMOTEMIC_LIVE_WORKBUDDY_TEST"] == "1" else { return }
-        #expect(KeyboardInjector.send(.openWorkBuddy))
-        try await Task.sleep(for: .seconds(3))
-        let application = try #require(NSWorkspace.shared.frontmostApplication)
-        #expect(application.bundleIdentifier == PresetApplication.workBuddy.bundleIdentifier)
-        var focusedValue: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(
-            AXUIElementCreateApplication(application.processIdentifier),
-            kAXFocusedUIElementAttribute as CFString,
-            &focusedValue
-        )
-        #expect(result == .success)
-        let focused = try #require(focusedValue)
-        #expect(CFGetTypeID(focused) == AXUIElementGetTypeID())
-        var role: CFTypeRef?
-        #expect(AXUIElementCopyAttributeValue(
-            unsafeBitCast(focused, to: AXUIElement.self), kAXRoleAttribute as CFString, &role
-        ) == .success)
-        #expect(role as? String == kAXTextAreaRole as String)
-    }
-
-    /// 真机验收：DimAgent 没有任何学习记录时，打开动作应自己把焦点落到输入框。
-    /// 需要辅助功能权限，且会切换前台 App，因此默认不跑。
-    @Test func liveDimAgentFocusUsesTheBuiltInRecordWithoutLearning() async throws {
-        guard ProcessInfo.processInfo.environment["REMOTEMIC_LIVE_DIMAGENT_TEST"] == "1" else { return }
-        #expect(KeyboardInjector.send(.openDimAgent))
-        try await Task.sleep(for: .seconds(3))
-        let application = try #require(NSWorkspace.shared.frontmostApplication)
-        #expect(application.bundleIdentifier == PresetApplication.dimAgent.bundleIdentifier)
-        var focusedValue: CFTypeRef?
-        #expect(AXUIElementCopyAttributeValue(
-            AXUIElementCreateApplication(application.processIdentifier),
-            kAXFocusedUIElementAttribute as CFString,
-            &focusedValue
-        ) == .success)
-        let focused = try #require(focusedValue)
-        #expect(CFGetTypeID(focused) == AXUIElementGetTypeID())
-        var role: CFTypeRef?
-        #expect(AXUIElementCopyAttributeValue(
-            unsafeBitCast(focused, to: AXUIElement.self), kAXRoleAttribute as CFString, &role
-        ) == .success)
-        #expect(role as? String == kAXTextAreaRole as String)
-    }
-
-    @Test func cmuxFocusUsesCurrentTerminalSurfaceThenFocusesIt() throws {
-        let surfaceID = UUID().uuidString
-        var commands: [[String]] = []
-        var focusedSurfaceID: String?
-        let result = KeyboardInjector.focusCmux(
-            applicationURL: URL(fileURLWithPath: "/Applications/cmux.app"),
-            cliURL: URL(fileURLWithPath: "/Applications/cmux.app/Contents/bin/cmux"),
-            runner: { _, arguments, _ in
-                commands.append(arguments)
-                if arguments[1] == "surface.current" {
-                    return KeyboardInjector.CmuxCommandResult(
-                        terminationStatus: 0,
-                        standardOutput: Data(#"{"surface_id":"\#(surfaceID)","surface_type":"terminal","focused":true}"#.utf8),
-                        timedOut: false
-                    )
-                }
-                return KeyboardInjector.CmuxCommandResult(
-                    terminationStatus: 0,
-                    standardOutput: Data(#"{"surface_id":"\#(surfaceID)"}"#.utf8),
-                    timedOut: false
-                )
-            },
-            terminalFocuser: {
-                focusedSurfaceID = $0
-                return true
-            }
-        )
-
-        #expect(result)
-        #expect(focusedSurfaceID == surfaceID)
-        #expect(commands.count == 2)
-        #expect(commands[0] == ["rpc", "surface.current", "{}"])
-        #expect(commands[1][0...1] == ["rpc", "surface.focus"])
-        let focusParameters = try #require(
-            JSONSerialization.jsonObject(with: Data(commands[1][2].utf8)) as? [String: String]
-        )
-        #expect(focusParameters == ["surface_id": surfaceID])
-    }
-
-    @Test func cmuxFocusStopsForNonTerminalInvalidOrCancelledCurrentSurface() {
-        let surfaceID = UUID().uuidString
-        var commandCount = 0
-        let nonTerminal = KeyboardInjector.focusCmux(
-            applicationURL: URL(fileURLWithPath: "/Applications/cmux.app"),
-            cliURL: URL(fileURLWithPath: "/tmp/cmux"),
-            runner: { _, _, _ in
-                commandCount += 1
-                return KeyboardInjector.CmuxCommandResult(
-                    terminationStatus: 0,
-                    standardOutput: Data(#"{"surface_id":"\#(surfaceID)","surface_type":"browser"}"#.utf8),
-                    timedOut: false
-                )
-            }
-        )
-        #expect(!nonTerminal)
-        #expect(commandCount == 1)
-
-        var active = true
-        commandCount = 0
-        let cancelled = KeyboardInjector.focusCmux(
-            applicationURL: URL(fileURLWithPath: "/Applications/cmux.app"),
-            cliURL: URL(fileURLWithPath: "/tmp/cmux"),
-            runner: { _, _, _ in
-                commandCount += 1
-                active = false
-                return KeyboardInjector.CmuxCommandResult(
-                    terminationStatus: 0,
-                    standardOutput: Data(#"{"surface_id":"\#(surfaceID)","surface_type":"terminal"}"#.utf8),
-                    timedOut: false
-                )
-            },
-            canContinue: { active }
-        )
-        #expect(!cancelled)
-        #expect(commandCount == 1)
-    }
-
-    @Test func cmuxFocusSafelyStopsOnTimeoutAndInvalidJSON() {
-        var commandCount = 0
-        let timedOut = KeyboardInjector.focusCmux(
-            applicationURL: URL(fileURLWithPath: "/Applications/cmux.app"),
-            cliURL: URL(fileURLWithPath: "/tmp/cmux"),
-            runner: { _, _, _ in
-                commandCount += 1
-                return KeyboardInjector.CmuxCommandResult(
-                    terminationStatus: -1,
-                    standardOutput: Data(),
-                    timedOut: true
-                )
-            }
-        )
-        #expect(!timedOut)
-        #expect(commandCount == 1)
-
-        commandCount = 0
-        let invalidJSON = KeyboardInjector.focusCmux(
-            applicationURL: URL(fileURLWithPath: "/Applications/cmux.app"),
-            cliURL: URL(fileURLWithPath: "/tmp/cmux"),
-            runner: { _, _, _ in
-                commandCount += 1
-                return KeyboardInjector.CmuxCommandResult(
-                    terminationStatus: 0,
-                    standardOutput: Data("not-json".utf8),
-                    timedOut: false
-                )
-            }
-        )
-        #expect(!invalidJSON)
-        #expect(commandCount == 1)
     }
 
     @Test func tvDefaultRemainsAppSwitcher() {
@@ -5085,27 +4287,6 @@ struct RemoteButtonsTests {
         #expect(!target.voiceFnTapModeEnabled)
     }
 
-    @Test func weChatComposerFallbackUsesTheLargestEligibleWindow() {
-        let mainWindow = CGRect(x: 250, y: 40, width: 1_000, height: 1_000)
-        let updateWindow = CGRect(x: 100, y: 100, width: 1_200, height: 900)
-        #expect(KeyboardInjector.usesWeChatComposerFallback(
-            bundleIdentifier: KeyboardInjector.weChatBundleIdentifier
-        ))
-        #expect(!KeyboardInjector.usesWeChatComposerFallback(
-            bundleIdentifier: PresetApplication.codex.bundleIdentifier
-        ))
-        #expect(KeyboardInjector.weChatComposerWindowFrame(
-            [
-                (title: "Software Update", frame: updateWindow),
-                (title: "微信", frame: mainWindow),
-            ]
-        ) == mainWindow)
-        #expect(KeyboardInjector.weChatComposerFocusPoint(windowFrame: mainWindow) == CGPoint(
-            x: 930,
-            y: 890
-        ))
-    }
-
     @Test func trustedPhoneIdentitiesPersistDeduplicateAndClear() throws {
         let suiteName = "RemoteMicTests.\(UUID().uuidString)"
         let defaults = try #require(TestUserDefaults(suiteName: suiteName))
@@ -5678,29 +4859,10 @@ struct RemoteButtonsTests {
             modifierFlags: [.command],
             keyLabel: "Return"
         )
-        let focusShortcut = CustomKeyboardShortcut(
-            keyCode: 40,
-            modifierFlags: [.command, .shift],
-            keyLabel: "K"
-        )
-        let target = AccessibilityFocusTarget(
-            role: "AXTextArea",
-            identifier: "composer",
-            title: "",
-            description: "Message input",
-            help: "",
-            placeholder: "Ask anything",
-            context: "conversation composer",
-            windowTitle: "Example Agent",
-            normalizedFrame: nil
-        )
         let profile = CustomApplicationProfile(
             displayName: "Example Agent",
             bundleIdentifier: "com.example.agent",
-            applicationPath: "/Applications/Example Agent.app",
-            focusStrategy: .recordedAccessibility,
-            focusShortcut: focusShortcut,
-            accessibilityTarget: target
+            applicationPath: "/Applications/Example Agent.app"
         )
 
         let settings = AppSettings(defaults: defaults)
@@ -5744,7 +4906,7 @@ struct RemoteButtonsTests {
             #expect(configured.action == (trigger == .singleClick ? .customShortcut : .openCustomApplication))
             #expect(configured.shortcut == shortcut)
             #expect(configured.applicationProfileID == profile.id)
-            #expect(restored.customApplicationProfile(id: configured.applicationProfileID)?.accessibilityTarget == target)
+            #expect(restored.customApplicationProfile(id: configured.applicationProfileID) == profile)
         }
 
         let importedSuiteName = "RemoteMicTests.\(UUID().uuidString)"
@@ -5758,7 +4920,7 @@ struct RemoteButtonsTests {
             #expect(configured.action == (trigger == .singleClick ? .customShortcut : .openCustomApplication))
             #expect(configured.shortcut == shortcut)
             #expect(configured.applicationProfileID == profile.id)
-            #expect(imported.customApplicationProfile(id: configured.applicationProfileID)?.accessibilityTarget == target)
+            #expect(imported.customApplicationProfile(id: configured.applicationProfileID) == profile)
 
             imported.setAction(
                 configured.action == .customShortcut ? .openCustomApplication : .customShortcut,
@@ -5782,23 +4944,10 @@ struct RemoteButtonsTests {
         let suiteName = "RemoteMicTests.\(UUID().uuidString)"
         let defaults = try #require(TestUserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let target = AccessibilityFocusTarget(
-            role: "AXTextArea",
-            identifier: "composer",
-            title: "",
-            description: "Message input",
-            help: "",
-            placeholder: "Ask anything",
-            context: "conversation composer",
-            windowTitle: "Agent",
-            normalizedFrame: nil
-        )
         let profile = CustomApplicationProfile(
             displayName: "Example Agent",
             bundleIdentifier: "com.example.agent",
-            applicationPath: "/Applications/Example Agent.app",
-            focusStrategy: .recordedAccessibility,
-            accessibilityTarget: target
+            applicationPath: "/Applications/Example Agent.app"
         )
 
         let settings = AppSettings(defaults: defaults)

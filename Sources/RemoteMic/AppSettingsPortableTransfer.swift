@@ -51,16 +51,6 @@ extension AppSettings {
         }
         return .init(keyCode: s.keyCode, modifierFlags: flags, keyLabel: s.keyLabel)
     }
-    private static func fingerprint(_ t: AccessibilityFocusTarget) -> FocusTargetFingerprint {
-        .init(role: t.role, identifier: t.identifier, title: t.title, elementDescription: t.description,
-            help: t.help, placeholder: t.placeholder, context: t.context, windowTitle: t.windowTitle,
-            normalizedFrame: t.normalizedFrame.map { .init(x: $0.x,y: $0.y,width: $0.width,height: $0.height) })
-    }
-    private static func target(_ t: FocusTargetFingerprint) -> AccessibilityFocusTarget {
-        .init(role: t.role, identifier: t.identifier, title: t.title, description: t.elementDescription,
-            help: t.help, placeholder: t.placeholder, context: t.context, windowTitle: t.windowTitle,
-            normalizedFrame: t.normalizedFrame.map { .init(x: $0.x,y: $0.y,width: $0.width,height: $0.height) })
-    }
     private func portableAction(_ c: ConfiguredButtonAction) throws -> PortableAction {
         switch c.action {
         case .disabled: return .init(kind: .disabled)
@@ -133,16 +123,8 @@ extension AppSettings {
         #endif
         for a in customApplicationProfiles where requiredApplications.contains(a.id.uuidString) {
             let id = a.id.uuidString
-            var app = PortableApplication(id: id, displayName: a.displayName, bundleIdentifier: a.bundleIdentifier,
-                focusStrategy: .init(rawValue: a.focusStrategy.rawValue)!)
-            if a.focusStrategy == .keyboardShortcut, let s = a.focusShortcut {
-                app.shortcutID = Self.shortcutID(s); p.shortcuts.append(Self.portableShortcut(s, name: s.keyLabel))
-            }
-            if a.focusStrategy == .recordedAccessibility {
-                app.focusTargetID = "host.focus.\(id)"
-                p.focusTargets.append(.init(id: app.focusTargetID!, displayName: a.displayName, bundleIdentifier: a.bundleIdentifier,
-                    target: a.accessibilityTarget.map(Self.fingerprint)))
-            }
+            let app = PortableApplication(id: id, displayName: a.displayName, bundleIdentifier: a.bundleIdentifier,
+                focusStrategy: .none)
             p.applications.append(app); p.roots.append(.init(kind: .application,id: id))
         }
         p.shortcuts = Dictionary(grouping: p.shortcuts, by: \.id).values.compactMap(\.first).sorted { $0.id < $1.id }
@@ -171,21 +153,16 @@ extension AppSettings {
         var affected: [String] = []
         guard Set(options.applicationReplacements.values).count == options.applicationReplacements.values.count else { throw PortableTransferError.invalid("不能用多个 App 配置替换同一配置") }
         for a in p.applications {
-            guard let focusStrategy = CustomApplicationFocusStrategy(rawValue: a.focusStrategy.rawValue) else {
-                throw PortableTransferError.invalid("聚焦策略")
-            }
-            var profile = CustomApplicationProfile(displayName: a.displayName,bundleIdentifier: a.bundleIdentifier,
-                applicationPath: "",focusStrategy: focusStrategy,
-                focusShortcut: p.shortcuts.first { $0.id == a.shortcutID }.map(Self.shortcut),
-                accessibilityTarget: p.focusTargets.first { $0.id == a.focusTargetID }?.target.map(Self.target))
-            if !options.createCopies, options.applicationReplacements[a.id] == nil, let same = profiles.first(where: { $0.displayName == profile.displayName && $0.bundleIdentifier == profile.bundleIdentifier && $0.focusStrategy == profile.focusStrategy && $0.focusShortcut == profile.focusShortcut && $0.accessibilityTarget == profile.accessibilityTarget }) {
+            var profile = CustomApplicationProfile(displayName: a.displayName, bundleIdentifier: a.bundleIdentifier,
+                applicationPath: "")
+            if !options.createCopies, options.applicationReplacements[a.id] == nil, let same = profiles.first(where: { $0.displayName == profile.displayName && $0.bundleIdentifier == profile.bundleIdentifier }) {
                 map[a.id] = same.id.uuidString
                 continue
             }
             if let id = options.applicationReplacements[a.id] {
                 guard let index = profiles.firstIndex(where: { $0.id == id }) else { throw PortableTransferError.concurrentChange }
-                profile = CustomApplicationProfile(id: id,displayName: profile.displayName,bundleIdentifier: profile.bundleIdentifier,
-                    applicationPath: "",focusStrategy: profile.focusStrategy,focusShortcut: profile.focusShortcut,accessibilityTarget: profile.accessibilityTarget)
+                profile = CustomApplicationProfile(id: id, displayName: profile.displayName, bundleIdentifier: profile.bundleIdentifier,
+                    applicationPath: "")
                 affected.append("App: \(profiles[index].displayName) → \(profile.displayName)")
                 for binding in unifiedBaseBindings where binding.configured.applicationProfileID == id {
                     let device = remoteDeviceProfiles.first { $0.id == binding.remoteProfileID }
@@ -218,7 +195,6 @@ extension AppSettings {
                 profile.applicationPath = url.path
             }
             map[a.id] = profile.id.uuidString
-            if a.focusStrategy == .recordedAccessibility { pending.insert(profile.id.uuidString) }
             profiles.append(profile); if options.applicationReplacements[a.id] == nil { count += 1 }
         }
         p = PortableTransferGraph.remapping(p, macros: [:],shortcuts: [:],focuses: [:],applications: map)

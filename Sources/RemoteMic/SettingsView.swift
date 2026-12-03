@@ -23,14 +23,11 @@ struct SettingsSection: RawRepresentable, Hashable, CaseIterable, Identifiable {
     static let buttonProfiles = SettingsSection(rawValue: "buttonProfiles")
     static let membership = SettingsSection(rawValue: "membership")
     static let mapping = SettingsSection(rawValue: "mapping")
-    /// 「聚焦与翻页」：输入框聚焦与翻页滚动按 App 单独配置，和按键页的按键绑定互不影响。
-    static let applications = SettingsSection(rawValue: "applications")
     static let statistics = SettingsSection(rawValue: "statistics")
-    static let transcripts = SettingsSection(rawValue: "transcripts")
     static let commonPhrases = SettingsSection(rawValue: "commonPhrases")
     static let permissions = SettingsSection(rawValue: "permissions")
     static let about = SettingsSection(rawValue: "about")
-    static let allCases: [SettingsSection] = [.connection, .privateFeature, .macros, .buttonProfiles, .membership, .mapping, .applications, .statistics, .transcripts, .commonPhrases, .permissions, .about]
+    static let allCases: [SettingsSection] = [.connection, .privateFeature, .macros, .buttonProfiles, .membership, .mapping, .statistics, .commonPhrases, .permissions, .about]
     static func supplemental(_ id: String) -> SettingsSection { SettingsSection(rawValue: "supplemental:" + id) }
     var supplementalID: String? { rawValue.hasPrefix("supplemental:") ? String(rawValue.dropFirst(13)) : nil }
     var id: String { rawValue }
@@ -43,10 +40,8 @@ struct SettingsSection: RawRepresentable, Hashable, CaseIterable, Identifiable {
         case .buttonProfiles: return ""
         case .membership: return ""
         case .mapping: return "settings.section.buttons"
-        case .applications: return "settings.section.applications"
         case .statistics: return "settings.section.statistics"
         case .commonPhrases: return "common_phrases.title"
-        case .transcripts: return "settings.section.transcripts"
         case .permissions: return "settings.section.permissions"
         case .about: return "settings.section.settings"
         default: return ""
@@ -65,10 +60,8 @@ struct SettingsSection: RawRepresentable, Hashable, CaseIterable, Identifiable {
         case .buttonProfiles: return "rectangle.3.group"
         case .membership: return "crown.fill"
         case .mapping: return "keyboard"
-        case .applications: return "square.grid.2x2"
         case .statistics: return "person.crop.circle"
         case .commonPhrases: return "text.quote"
-        case .transcripts: return "text.bubble.fill"
         case .permissions: return "shield.lefthalf.filled"
         case .about: return "gearshape"
         default: return "square"
@@ -201,12 +194,10 @@ enum SettingsPageBehavior {
 
     static let sidebarSectionOrder: [SettingsSection] = [
         .mapping,
-        .applications,
         .macros,
         .buttonProfiles,
         .membership,
         .connection,
-        .transcripts,
         .privateFeature,
         .about,
         .statistics,
@@ -215,16 +206,14 @@ enum SettingsPageBehavior {
     /// ⌘1–⌘9 的固定页签映射。
     ///
     /// 用固定身份而不是「当前可见顺序」：会员开通 / 私有功能启停会增删侧边栏行，
-    /// `sidebarSections()` 还会在第 5 项后插入 supplemental 动态页，按位置映射会让
+    /// `sidebarSections()` 还会在第 4 项后插入 supplemental 动态页，按位置映射会让
     /// 同一个 ⌘N 悄悄指向别的页面。固定映射下不可见的目标只是「无效」，不会串位。
     static let sidebarShortcutOrder: [SettingsSection] = [
         .mapping,
-        .applications,
         .macros,
         .buttonProfiles,
         .membership,
         .connection,
-        .transcripts,
         .about,
         .statistics,
     ]
@@ -236,8 +225,8 @@ enum SettingsPageBehavior {
         membershipVisible: Bool,
         supplementalPageIDs: [String] = []
     ) -> [SettingsSection] {
-        // 补充页插在固定入口之后；「按键 / 聚焦与翻页」属于最前面的固定入口。
-        let sections = Array(sidebarSectionOrder.prefix(5)) + supplementalPageIDs.map(SettingsSection.supplemental) + Array(sidebarSectionOrder.dropFirst(5))
+        // 补充页插在固定入口之后。
+        let sections = Array(sidebarSectionOrder.prefix(4)) + supplementalPageIDs.map(SettingsSection.supplemental) + Array(sidebarSectionOrder.dropFirst(4))
         return sections.filter {
             switch $0 {
             case .privateFeature: privateFeatureVisible
@@ -375,16 +364,6 @@ private enum PermissionVisualState {
     }
 }
 
-private final class ScrollRegionLearningSession {
-    var point: CGPoint?
-    var monitor: Any?
-
-    static func finish(_ session: ScrollRegionLearningSession) {
-        if let monitor = session.monitor { NSEvent.removeMonitor(monitor) }
-        session.monitor = nil
-    }
-}
-
 private struct ShortcutEditingTarget: Identifiable, Equatable {
     let button: RemoteButton
     let trigger: ButtonTrigger
@@ -400,40 +379,6 @@ private struct ShortcutCaptureFeedback: Equatable {
 
     let contextID: String
     let result: Result
-}
-
-private enum CustomApplicationLearningState: Equatable {
-    case recording
-    case succeeded
-    case failed
-    case applicationMissing
-    case openFailed
-
-    var messageKey: String {
-        switch self {
-        case .recording: return "custom_application.accessibility.learning"
-        case .succeeded: return "custom_application.accessibility.learn_succeeded"
-        case .failed: return "custom_application.accessibility.learn_failed"
-        case .applicationMissing: return "custom_application.error.not_installed"
-        case .openFailed: return "custom_application.error.open_failed"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .recording: return .orange
-        case .succeeded: return .green
-        case .failed, .applicationMissing, .openFailed: return .red
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .recording: return "timer"
-        case .succeeded: return "checkmark.circle.fill"
-        case .failed, .applicationMissing, .openFailed: return "exclamationmark.triangle.fill"
-        }
-    }
 }
 
 private struct ConfigurationStatus {
@@ -803,17 +748,7 @@ struct SettingsView: View {
     @State private var isCapturingMacMicrophoneShortcut = false
     @State private var isHoveringMacMicrophoneButton = false
     @State private var shortcutCaptureTarget: ShortcutEditingTarget?
-    @State private var applicationShortcutCaptureProfileID: UUID?
-    /// 「App 输入框和滚动」里正在配置哪个 App。它只决定编辑对象，不写按键绑定：
-    /// 聚焦与翻页滚动按 App 生效，App 在前台即可使用，和「打开 App」动作无关。
-    /// 「聚焦与翻页」页面当前展开的 App；与按键页的编辑对象完全分开。
-    @State private var applicationDetailProfileID: UUID?
-    /// 正在确认移除的 APP 档案；非空时弹确认框。
-    @State private var applicationPendingRemoval: CustomApplicationProfile?
     @State private var shortcutCaptureFeedback: ShortcutCaptureFeedback?
-    @State private var customApplicationLearningStates: [UUID: CustomApplicationLearningState] = [:]
-    @State private var scrollRegionCountdowns: [UUID: Int] = [:]
-    @State private var scrollRegionMessages: [UUID: String] = [:]
     @State private var bluetoothAuthorization: CBManagerAuthorization = .notDetermined
     @State private var inputMonitoringGranted = false
     @State private var accessibilityGranted = false
@@ -1169,9 +1104,6 @@ struct SettingsView: View {
             || section == .membership || section.supplementalID != nil {
             return sectionTitle(section)
         }
-        if section == .applications {
-            return localization.text("settings.section.applications.sidebar")
-        }
         return localization.text(section.titleKey)
     }
 
@@ -1273,9 +1205,6 @@ struct SettingsView: View {
             || section == .membership || section.supplementalID != nil {
             return Text(sectionTitle(section))
         }
-        if section == .applications {
-            return Text(localization.text("settings.section.applications.sidebar"))
-        }
         return Text(section.title)
     }
 
@@ -1326,7 +1255,6 @@ struct SettingsView: View {
                             mappingHoldEditingButton = nil
                             isMappingVoiceSettingsPresented = false
                             shortcutCaptureTarget = nil
-                            applicationShortcutCaptureProfileID = nil
                             mappingActionFilter = mappingFilterForConfiguredAction(
                                 button: button,
                                 trigger: trigger
@@ -1392,8 +1320,6 @@ struct SettingsView: View {
                 // Submit only after this page has mounted its import observer.
                 consumePendingButtonProfileImportIfNeeded()
             }
-        case .applications:
-            applicationsPage
         case .membership:
             if membershipFeature.isFeatureVisible {
                 membershipFeature.settingsView()
@@ -1432,8 +1358,6 @@ struct SettingsView: View {
                     selectedSection = .membership
                 }
             }
-        case .transcripts:
-            transcriptHistoryPage
         case .permissions:
             aboutPage
         case .about:
@@ -2391,7 +2315,6 @@ struct SettingsView: View {
         mappingPageStateDeviceID = settings.selectedRemoteProfileID
         mappingEditingTarget = nil
         shortcutCaptureTarget = nil
-        applicationShortcutCaptureProfileID = nil
         mappingHoldEditingButton = button
         requestMappingEditorScroll(focusHold: true)
     }
@@ -2492,7 +2415,6 @@ struct SettingsView: View {
                     mappingPageStateDeviceID = settings.selectedRemoteProfileID
                     mappingEditingTarget = nil
                     shortcutCaptureTarget = nil
-                    applicationShortcutCaptureProfileID = nil
                     mappingHoldEditingButton = button
                     requestMappingEditorScroll(focusHold: true)
                 },
@@ -2568,7 +2490,6 @@ struct SettingsView: View {
         mappingHoldEditingButton = nil
         isMappingVoiceSettingsPresented = false
         shortcutCaptureTarget = nil
-        applicationShortcutCaptureProfileID = nil
         mappingActionFilter = .all
         mappingMacroSearch = ""
         mappingActionSave = .init()
@@ -2590,7 +2511,6 @@ struct SettingsView: View {
         mappingEditingTarget = nil
         mappingHoldEditingButton = nil
         shortcutCaptureTarget = nil
-        applicationShortcutCaptureProfileID = nil
         guard !isMappingVoiceSettingsPresented else {
             isMappingVoiceSettingsPresented = false
             return
@@ -2993,7 +2913,6 @@ struct SettingsView: View {
         mappingActionSave = .init()
         mappingHoldSave = .init()
         shortcutCaptureTarget = nil
-        applicationShortcutCaptureProfileID = nil
     }
 
     private func selectMappingProfile(_ profile: UUID?) {
@@ -3305,7 +3224,6 @@ struct SettingsView: View {
                     mappingPageStateDeviceID = settings.selectedRemoteProfileID
                     mappingEditingTarget = nil
                     shortcutCaptureTarget = nil
-                    applicationShortcutCaptureProfileID = nil
                     mappingHoldEditingButton = button
                     requestMappingEditorScroll(focusHold: true)
                 },
@@ -3888,7 +3806,6 @@ struct SettingsView: View {
                                 saveMappingBinding(!disabled && editingMappingProfileID != nil ? nil : value,
                                     button: target.button, trigger: target.trigger)
                                 shortcutCaptureTarget = nil
-                                applicationShortcutCaptureProfileID = nil
                             }
                         )
                     ) {
@@ -4495,7 +4412,6 @@ struct SettingsView: View {
                             installedBundleIdentifiers: installedBundleIdentifiers,
                             isManagedPowerAction: isManagedPowerAction,
                             onSelect: { action in
-                                applicationShortcutCaptureProfileID = nil
                                 guard action != .customShortcut else {
                                     // Choosing the action starts recording; an unrecorded shortcut
                                     // must never become a saved binding.
@@ -5444,7 +5360,6 @@ struct SettingsView: View {
                 if category == .basicKeys {
                     Spacer(minLength: 8)
                     Button("button_mapping.action_filter.custom_shortcuts") {
-                        applicationShortcutCaptureProfileID = nil
                         shortcutCaptureTarget = nil
                         shortcutEditorNavigationID = UUID()
                         mappingActionFilter = .customShortcuts
@@ -5500,7 +5415,7 @@ struct SettingsView: View {
         isManagedPowerAction: Bool,
         onSelect: @escaping (ButtonAction) -> Void
     ) -> some View {
-        let gridActions = actions.filter { $0 != .openCommonPhrases && $0 != .focusInput }
+        let gridActions = actions.filter { $0 != .openCommonPhrases }
         return VStack(alignment: .leading, spacing: 8) {
             if !gridActions.isEmpty {
                 LazyVGrid(
@@ -5541,51 +5456,6 @@ struct SettingsView: View {
                     isManagedPowerAction: isManagedPowerAction,
                     onSelect: onSelect
                 )
-            }
-            if actions.contains(.focusInput) {
-                inputFocusActionControls(
-                    selectedAction: selectedAction,
-                    isManagedPowerAction: isManagedPowerAction,
-                    onSelect: onSelect
-                )
-            }
-        }
-    }
-
-    /// 「输入框」分类只有一个动作：提示语放在它右侧，指向真正配置学习入口的「聚焦与翻页」页面。
-    private func inputFocusActionControls(
-        selectedAction: ButtonAction,
-        isManagedPowerAction: Bool,
-        onSelect: @escaping (ButtonAction) -> Void
-    ) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button {
-                onSelect(.focusInput)
-            } label: {
-                mappingActionLabel(
-                    title: localization.text("action.focus_input"),
-                    isSelected: selectedAction == .focusInput,
-                    systemImage: selectedAction == .focusInput
-                        ? "checkmark.circle.fill"
-                        : "circle"
-                )
-            }
-            .buttonStyle(.plain)
-            .frame(width: 148)
-            .disabled(isManagedPowerAction)
-            .accessibilityIdentifier("focus-input-action")
-
-            HStack(spacing: 4) {
-                Text(localization.text("button_mapping.focus_input.app_adaptation_hint.prefix"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                Button(localization.text("button_mapping.focus_input.app_adaptation_hint.action")) {
-                    selectedSection = .applications
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .accessibilityIdentifier("focus-input-app-adaptation-link")
             }
         }
     }
@@ -5763,7 +5633,6 @@ struct SettingsView: View {
                         .help(configured.shortcut?.detailedDisplayName(using: localization) ?? "")
 
                         Button(configured.shortcut == nil ? "shortcut.action.record" : "shortcut.action.record_again") {
-                            applicationShortcutCaptureProfileID = nil
                             shortcutCaptureFeedback = nil
                             shortcutCaptureTarget = target
                         }
@@ -5838,23 +5707,7 @@ struct SettingsView: View {
                 .compatibilityButtonStyle(.standard)
             }
 
-            if let profile = settings.customApplicationProfile(id: configured.applicationProfileID) {
-                // 聚焦与翻页属于 APP 档案，这里只报状态并给出跳转，不复制可写控件。
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(applicationStatusSummary(profile))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Button("custom_application.go_configure") {
-                        applicationDetailProfileID = profile.id
-                        selectedSection = .applications
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                }
-            } else {
+            if settings.customApplicationProfile(id: configured.applicationProfileID) == nil {
                 Text("custom_application.not_configured")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.accentColor)
@@ -5862,479 +5715,6 @@ struct SettingsView: View {
         }
         .padding(12)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var applicationsPage: some View {
-        settingsPage {
-            VStack(alignment: .leading, spacing: 6) {
-                PageHeader(title: localization.text("settings.section.applications"))
-                Text("custom_application.page.subtitle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } content: {
-            if settings.customApplicationProfiles.isEmpty {
-                applicationEmptyPanel
-            } else {
-                HStack(alignment: .top, spacing: 14) {
-                    applicationListPanel
-                        .frame(width: 246)
-                    applicationDetailPanel
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-            }
-        }
-    }
-
-    private var resolvedApplicationProfileID: UUID? {
-        applicationDetailProfileID ?? settings.customApplicationProfiles.first?.id
-    }
-
-    private var applicationListPanel: some View {
-        GlassPanel {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("custom_application.list.title")
-                    .font(.system(size: 20, weight: .bold))
-
-                VStack(spacing: 6) {
-                    ForEach(settings.customApplicationProfiles) { profile in
-                        applicationListRow(profile)
-                    }
-                }
-
-                Button {
-                    guard let id = pickCustomApplicationProfile() else { return }
-                    applicationDetailProfileID = id
-                    applicationShortcutCaptureProfileID = nil
-                } label: {
-                    Label("custom_application.add", systemImage: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .compatibilityButtonStyle(.standard)
-            }
-        }
-    }
-
-    /// 左侧列表的一行：图标、名称、聚焦与翻页状态，选中项用任务里既有的强调底色。
-    private func applicationListRow(_ profile: CustomApplicationProfile) -> some View {
-        let isSelected = resolvedApplicationProfileID == profile.id
-        return Button {
-            applicationDetailProfileID = profile.id
-            applicationShortcutCaptureProfileID = nil
-        } label: {
-            HStack(spacing: 9) {
-                Image(nsImage: applicationIcon(for: profile))
-                    .resizable()
-                    .frame(width: 22, height: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(profile.displayName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(applicationCompactStatus(profile))
-                        .font(.system(size: 10))
-                        .foregroundStyle(isSelected ? Color.accentColor.opacity(0.75) : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04),
-                in: RoundedRectangle(cornerRadius: 8)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(isSelected ? Color.accentColor.opacity(0.5) : Color.clear)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// 导入的档案可能没有 applicationPath，旧路径也可能在当前 Mac 上不存在。
-    /// 此时按 bundle identifier 找本机安装的 App，再取它的图标。
-    private func applicationIcon(for profile: CustomApplicationProfile) -> NSImage {
-        let path = ApplicationIconResolver.iconPath(
-            for: profile,
-            fileExists: { FileManager.default.fileExists(atPath: $0) },
-            resolveBundle: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
-        )
-        return NSWorkspace.shared.icon(forFile: path)
-    }
-
-    private var applicationEmptyPanel: some View {
-        GlassPanel {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("custom_application.empty_title")
-                    .font(.system(size: 20, weight: .bold))
-                Text("custom_application.empty_hint")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    guard let id = pickCustomApplicationProfile() else { return }
-                    applicationDetailProfileID = id
-                    applicationShortcutCaptureProfileID = nil
-                } label: {
-                    Label("custom_application.add", systemImage: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                .compatibilityButtonStyle(.prominent)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder
-    private var applicationDetailPanel: some View {
-        if let profile = settings.customApplicationProfile(id: resolvedApplicationProfileID) {
-            GlassPanel {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(profile.displayName)
-                            .font(.system(size: 18, weight: .semibold))
-                        Text(profile.applicationPath)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: 0)
-                    }
-
-                    Text("custom_application.focus.scope_note")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    applicationSectionCard {
-                        Text("custom_application.focus_strategy")
-                            .font(.system(size: 14, weight: .semibold))
-
-                        // 顺序固定：① 只打开 APP ② 打开后自动聚焦；快捷键是兜底，不再并列。
-                        HStack(spacing: 8) {
-                            applicationFocusOption(profile, .none, key: "custom_application.focus.none")
-                            applicationFocusOption(
-                                profile,
-                                .recordedAccessibility,
-                                key: "custom_application.focus.recorded"
-                            )
-                        }
-
-                        if profile.focusStrategy == .recordedAccessibility {
-                            accessibilityLearningEditor(profile)
-                            if profile.accessibilityTarget == nil {
-                                Text("custom_application.focus.learn_hint")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-
-                        if profile.focusStrategy == .keyboardShortcut {
-                            inlineApplicationShortcutEditor(profile)
-                            HStack(spacing: 8) {
-                                Spacer()
-                                Button("custom_application.focus.shortcut_back") {
-                                    var updated = profile
-                                    updated.focusStrategy = .recordedAccessibility
-                                    settings.updateCustomApplicationProfile(updated)
-                                    applicationShortcutCaptureProfileID = nil
-                                }
-                                .compatibilityButtonStyle(.standard)
-                            }
-                        } else {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("custom_application.focus.shortcut_hint")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Button("custom_application.focus.shortcut_use") {
-                                    var updated = profile
-                                    updated.focusStrategy = .keyboardShortcut
-                                    settings.updateCustomApplicationProfile(updated)
-                                }
-                                .compatibilityButtonStyle(.standard)
-                            }
-                            .padding(.top, 2)
-                        }
-
-                        HStack {
-                            Spacer()
-                            Button("custom_application.test") {
-                                _ = KeyboardInjector.send(
-                                    .openCustomApplication,
-                                    applicationProfile: profile
-                                )
-                            }
-                            .compatibilityButtonStyle(.prominent)
-                        }
-                    }
-
-                    applicationSectionCard { scrollRegionEditor(profile) }
-
-                    applicationSectionCard { applicationBindingSection(profile) }
-                }
-            }
-        } else {
-            GlassPanel {
-                Text("custom_application.not_configured")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.accentColor)
-            }
-        }
-    }
-
-    /// 详情里的三个分区用同一张内嵌卡片，避免只有一条细分隔线导致下面被发现不了。
-    private func applicationSectionCard<Content: View>(
-        @ViewBuilder _ content: () -> Content
-    ) -> some View {
-        // 必须先收进一个 VStack：直接把修饰符挂在多子视图的 @ViewBuilder 上会被摊到每个子视图，
-        // 结果是每个控件各自一张卡片，而不是整块一张。
-        VStack(alignment: .leading, spacing: 10) {
-            content()
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.secondary.opacity(0.14))
-        }
-    }
-
-    private func applicationFocusOption(
-        _ profile: CustomApplicationProfile,
-        _ strategy: CustomApplicationFocusStrategy,
-        key: String
-    ) -> some View {
-        let isSelected = profile.focusStrategy == strategy
-        return Button {
-            var updated = profile
-            updated.focusStrategy = strategy
-            settings.updateCustomApplicationProfile(updated)
-            applicationShortcutCaptureProfileID = nil
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                Text(LocalizedStringKey(key))
-                    .lineLimit(1)
-            }
-            .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-        .background(
-            isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(isSelected ? Color.accentColor.opacity(0.5) : Color.secondary.opacity(0.16))
-        }
-    }
-
-    private func applicationStatusSummary(_ profile: CustomApplicationProfile) -> String {
-        String(
-            format: localization.text("custom_application.status.line"),
-            profile.focusStrategy.displayName(using: localization),
-            applicationScrollStatusText(profile)
-        )
-    }
-
-    /// 列表一行的状态很短，用短标签；详情与按键页仍用全名。
-    private func applicationCompactStatus(_ profile: CustomApplicationProfile) -> String {
-        let focusKey: String
-        switch profile.focusStrategy {
-        case .none: focusKey = "custom_application.focus.short.none"
-        case .keyboardShortcut: focusKey = "custom_application.focus.short.shortcut"
-        case .recordedAccessibility: focusKey = "custom_application.focus.short.recorded"
-        }
-        return String(
-            format: localization.text("custom_application.status.compact"),
-            localization.text(focusKey),
-            applicationScrollStatusText(profile)
-        )
-    }
-
-    private func applicationScrollStatusText(_ profile: CustomApplicationProfile) -> String {
-        if profile.scrollRegionTarget != nil {
-            return localization.text("scroll_region.status_learned")
-        }
-        if ScrollRegionPreset.rule(for: profile.bundleIdentifier) != nil {
-            return localization.text("scroll_region.status_preset")
-        }
-        return localization.text("scroll_region.status_needs_calibration")
-    }
-
-    private struct ApplicationBindingRef: Identifiable {
-        let button: RemoteButton
-        let trigger: ButtonTrigger
-        /// 来自哪个键位方案；nil 表示当前按键配置。
-        let profile: ButtonMappingProfile?
-        var id: String {
-            "\(profile?.id.uuidString ?? "base")-\(button.rawValue)-\(trigger.rawValue)"
-        }
-    }
-
-    /// 反查范围限定当前遥控器与当前键位方案生效后的绑定，不混入其它遥控器。
-    private func applicationBindings(for profile: CustomApplicationProfile) -> [ApplicationBindingRef] {
-        var result: [ApplicationBindingRef] = []
-        for button in RemoteButton.allCases {
-            for trigger in ButtonTrigger.allCases {
-                let configured = mappingConfiguration(for: button, trigger: trigger)
-                guard configured.action == .openCustomApplication,
-                      configured.applicationProfileID == profile.id
-                else { continue }
-                result.append(ApplicationBindingRef(button: button, trigger: trigger, profile: nil))
-            }
-        }
-        // 键位方案里的绑定同样要出现在这里，否则「他到底被谁用着」只能看到一半。
-        let device = settings.selectedRemoteProfileID
-        for mappingProfile in macroFeature.mappingProfiles(device: device) {
-            for button in RemoteButton.allCases {
-                for trigger in ButtonTrigger.allCases {
-                    guard let bound = macroFeature.profileBinding(
-                        device: device,
-                        profile: mappingProfile.id,
-                        button: button,
-                        trigger: trigger
-                    ) else { continue }
-                    let configured = bound.normalizedForExecution
-                    guard configured.action == .openCustomApplication,
-                          configured.applicationProfileID == profile.id
-                    else { continue }
-                    result.append(ApplicationBindingRef(
-                        button: button,
-                        trigger: trigger,
-                        profile: mappingProfile
-                    ))
-                }
-            }
-        }
-        return result
-    }
-
-    @ViewBuilder
-    private func applicationBindingSection(_ profile: CustomApplicationProfile) -> some View {
-        let bindings = applicationBindings(for: profile)
-        VStack(alignment: .leading, spacing: 8) {
-            Text("custom_application.bindings.title")
-                .font(.system(size: 14, weight: .semibold))
-
-            if bindings.isEmpty {
-                Text("custom_application.bindings.empty")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ForEach(bindings) { binding in
-                    Button {
-                        preservesMappingContextOnNavigation = true
-                        mappingHoldEditingButton = nil
-                        mappingActionFilter = .all
-                        if let mappingProfile = binding.profile {
-                            selectMappingProfile(mappingProfile.id)
-                        } else {
-                            selectMappingProfile(nil)
-                        }
-                        mappingEditingTarget = ShortcutEditingTarget(
-                            button: binding.button,
-                            trigger: binding.trigger
-                        )
-                        selectedSection = .mapping
-                    } label: {
-                        HStack(spacing: 8) {
-                            if let mappingProfile = binding.profile {
-                                Text(mappingProfile.name)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .foregroundStyle(Color.accentColor)
-                                    .background(
-                                        Color.accentColor.opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: 5)
-                                    )
-                            }
-                            Text("\(binding.button.displayName(using: localization)) · " +
-                                 binding.trigger.displayName(using: localization))
-                                .font(.system(size: 12, weight: .semibold))
-                            Text("action.open_custom_application")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            Text("custom_application.bindings.go_mapping")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .background(
-                            Color.primary.opacity(0.045),
-                            in: RoundedRectangle(cornerRadius: 8)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            Divider()
-                .padding(.top, 2)
-
-            if bindings.isEmpty {
-                Button(role: .destructive) {
-                    applicationPendingRemoval = profile
-                } label: {
-                    Text("custom_application.remove")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.red)
-            } else {
-                Text(String(
-                    format: localization.text("custom_application.remove_blocked"),
-                    bindings.count
-                ))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .confirmationDialog(
-            String(
-                format: localization.text("custom_application.remove_confirm_title"),
-                profile.displayName
-            ),
-            isPresented: Binding(
-                get: { applicationPendingRemoval?.id == profile.id },
-                set: { if !$0 { applicationPendingRemoval = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(localization.text("custom_application.remove_confirm_action"), role: .destructive) {
-                removeApplicationProfile(profile)
-            }
-            Button(localization.text("common.action.cancel"), role: .cancel) {
-                applicationPendingRemoval = nil
-            }
-        } message: {
-            Text("custom_application.remove_confirm_message")
-        }
-    }
-
-    private func removeApplicationProfile(_ profile: CustomApplicationProfile) {
-        settings.removeCustomApplicationProfile(id: profile.id)
-        if applicationDetailProfileID == profile.id {
-            applicationDetailProfileID = nil
-        }
-        applicationPendingRemoval = nil
-        applicationShortcutCaptureProfileID = nil
     }
 
     private func profileSelectionButton(
@@ -6367,95 +5747,6 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func inlineApplicationShortcutEditor(_ profile: CustomApplicationProfile) -> some View {
-        let contextID = "application-\(profile.id.uuidString)"
-        VStack(alignment: .leading, spacing: 10) {
-            Text("custom_application.shortcut.editor_instructions")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-
-            if applicationShortcutCaptureProfileID == profile.id {
-                HStack(spacing: 10) {
-                    Label("shortcut.editor.recording_prompt", systemImage: "keyboard.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Spacer(minLength: 10)
-
-                    Button("common.action.cancel") {
-                        applicationShortcutCaptureProfileID = nil
-                    }
-                    .compatibilityButtonStyle(.standard)
-                }
-                .padding(12)
-                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
-
-                ShortcutCaptureView(
-                    onCapture: { shortcut in
-                        guard var updated = settings.customApplicationProfile(id: profile.id) else { return }
-                        updated.focusShortcut = shortcut
-                        settings.updateCustomApplicationProfile(updated)
-                        AppLogger.shared.write("SHORTCUT CAPTURE completed target=application_focus")
-                        shortcutCaptureFeedback = ShortcutCaptureFeedback(
-                            contextID: contextID,
-                            result: .succeeded
-                        )
-                        applicationShortcutCaptureProfileID = nil
-                    },
-                    onFailure: { failure in
-                        AppLogger.shared.write("SHORTCUT CAPTURE failed reason=\(failure)")
-                        shortcutCaptureFeedback = ShortcutCaptureFeedback(
-                            contextID: contextID,
-                            result: .failed(failure)
-                        )
-                        applicationShortcutCaptureProfileID = nil
-                        if failure == .accessibilityPermissionRequired {
-                            _ = KeyboardInjector.requestAccessibilityAccess()
-                        }
-                    }
-                )
-                .frame(height: 1)
-            } else {
-                HStack(spacing: 10) {
-                    Label {
-                        Text(
-                            profile.focusShortcut?.displayName(using: localization) ??
-                                localization.text("shortcut.editor.not_recorded")
-                        )
-                    } icon: {
-                        Image(systemName: profile.focusShortcut == nil ? "keyboard" : "keyboard.badge.checkmark")
-                            .foregroundStyle(profile.focusShortcut == nil ? Color.secondary : Color.green)
-                    }
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundStyle(profile.focusShortcut == nil ? Color.secondary : Color.primary)
-                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
-
-                    Button(profile.focusShortcut == nil ? "shortcut.action.record" : "shortcut.action.record_again") {
-                        shortcutCaptureTarget = nil
-                        shortcutCaptureFeedback = nil
-                        applicationShortcutCaptureProfileID = profile.id
-                    }
-                    .compatibilityButtonStyle(.prominent)
-
-                    Button("common.action.clear") {
-                        var updated = profile
-                        updated.focusShortcut = nil
-                        settings.updateCustomApplicationProfile(updated)
-                        shortcutCaptureFeedback = nil
-                    }
-                    .compatibilityButtonStyle(.standard)
-                    .disabled(profile.focusShortcut == nil)
-                }
-
-                shortcutCaptureFeedbackView(contextID: contextID)
-            }
-        }
-    }
-
-    @ViewBuilder
     private func shortcutCaptureFeedbackView(contextID: String) -> some View {
         if shortcutCaptureFeedback?.contextID == contextID,
            let result = shortcutCaptureFeedback?.result {
@@ -6476,310 +5767,6 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    @ViewBuilder
-    private func accessibilityLearningEditor(_ profile: CustomApplicationProfile) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("custom_application.accessibility.learn_help")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button("custom_application.accessibility.learn") {
-                    recordCustomApplicationInput(profileID: profile.id)
-                }
-                .compatibilityButtonStyle(.prominent)
-                .disabled(customApplicationLearningStates[profile.id] == .recording)
-
-                Button(localization.text("custom_application.accessibility.test")) {
-                    KeyboardInjector.testCustomApplicationInput(profile) { success in
-                        DispatchQueue.main.async {
-                            if success { settings.markPortableApplicationVerified(profile.id) }
-                            customApplicationLearningStates[profile.id] = success ? .succeeded : .failed
-                        }
-                    }
-                }
-                .compatibilityButtonStyle(.standard)
-                .disabled(profile.accessibilityTarget == nil)
-                Text(
-                    settings.portablePendingApplications.contains(profile.id.uuidString)
-                        ? localization.text("custom_application.accessibility.needs_verification")
-                        : profile.accessibilityTarget == nil
-                        ? localization.text("custom_application.accessibility.not_recorded")
-                        : localization.text("custom_application.accessibility.recorded")
-                )
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(profile.accessibilityTarget == nil ? Color.orange : Color.green)
-            }
-
-            if let learningState = customApplicationLearningStates[profile.id] {
-                Label(
-                    localization.text(learningState.messageKey),
-                    systemImage: learningState.systemImage
-                )
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(learningState.tint)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func scrollRegionEditor(_ profile: CustomApplicationProfile) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("scroll_region.title")
-                    .font(.system(size: 14, weight: .semibold))
-                Text(scrollRegionStatusKey(profile))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(scrollRegionStatusTint(profile))
-                Spacer()
-            }
-
-            Text("scroll_region.help")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button("scroll_region.learn") {
-                    learnScrollRegion(profile)
-                }
-                .compatibilityButtonStyle(.prominent)
-                .disabled(scrollRegionCountdowns[profile.id] != nil)
-
-                if let remaining = scrollRegionCountdowns[profile.id] {
-                    Text(String(format: localization.text("scroll_region.countdown"), remaining))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Button("scroll_region.test_up") {
-                    testScrollRegion(profile, direction: .up)
-                }
-                .compatibilityButtonStyle(.standard)
-
-                Button("scroll_region.test_down") {
-                    testScrollRegion(profile, direction: .down)
-                }
-                .compatibilityButtonStyle(.standard)
-
-                if profile.scrollRegionTarget != nil {
-                    // 没有内置预设的 APP 里，「恢复预置」等于直接清空，文案必须说清楚。
-                    let hasPreset = ScrollRegionPreset.rule(for: profile.bundleIdentifier) != nil
-                    Button(hasPreset ? "scroll_region.reset" : "scroll_region.clear") {
-                        resetScrollRegion(profile)
-                    }
-                    .compatibilityButtonStyle(.standard)
-                }
-            }
-
-            // 到边缘是绝对位置语义，和翻页不是一回事，单独一行避免挤压上面的测试按钮。
-            HStack(spacing: 10) {
-                Text("scroll_region.edge_title")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                Button("scroll_region.edge_top") {
-                    testScrollEdge(profile, edge: .top)
-                }
-                .compatibilityButtonStyle(.standard)
-                Button("scroll_region.edge_bottom") {
-                    testScrollEdge(profile, edge: .bottom)
-                }
-                .compatibilityButtonStyle(.standard)
-                Spacer()
-            }
-
-            if let messageKey = scrollRegionMessages[profile.id] {
-                Text(LocalizedStringKey(messageKey))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(
-                        messageKey.hasSuffix("failed") ||
-                            messageKey.hasSuffix("unconfirmed") ||
-                            messageKey.hasSuffix("needs_calibration")
-                            ? Color.orange : Color.green
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func scrollRegionStatusKey(_ profile: CustomApplicationProfile) -> LocalizedStringKey {
-        if profile.scrollRegionTarget != nil { return "scroll_region.status_learned" }
-        if ScrollRegionPreset.rule(for: profile.bundleIdentifier) != nil {
-            return "scroll_region.status_preset"
-        }
-        return "scroll_region.status_needs_calibration"
-    }
-
-    private func scrollRegionStatusTint(_ profile: CustomApplicationProfile) -> Color {
-        profile.scrollRegionTarget != nil ||
-            ScrollRegionPreset.rule(for: profile.bundleIdentifier) != nil ? .green : .orange
-    }
-
-    private func learnScrollRegion(_ profile: CustomApplicationProfile) {
-        guard KeyboardInjector.isAccessibilityTrusted else {
-            model.requestAccessibilityPermission()
-            return
-        }
-        let savedURL = URL(fileURLWithPath: profile.applicationPath)
-        let applicationURL = Bundle(url: savedURL)?.bundleIdentifier == profile.bundleIdentifier
-            ? savedURL
-            : NSWorkspace.shared.urlForApplication(withBundleIdentifier: profile.bundleIdentifier)
-        guard let applicationURL else {
-            scrollRegionMessages[profile.id] = "scroll_region.learn_failed"
-            return
-        }
-
-        scrollRegionMessages[profile.id] = nil
-        let session = ScrollRegionLearningSession()
-        session.monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { _ in
-            if session.point == nil { session.point = CGEvent(source: nil)?.location }
-        }
-
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        configuration.createsNewApplicationInstance = false
-        NSWorkspace.shared.openApplication(at: applicationURL, configuration: configuration) { _, error in
-            DispatchQueue.main.async {
-                guard error == nil else {
-                    ScrollRegionLearningSession.finish(session)
-                    scrollRegionCountdowns[profile.id] = nil
-                    scrollRegionMessages[profile.id] = "scroll_region.learn_failed"
-                    return
-                }
-                startScrollRegionCountdown(profile: profile, session: session)
-            }
-        }
-    }
-
-    private func startScrollRegionCountdown(
-        profile: CustomApplicationProfile,
-        session: ScrollRegionLearningSession
-    ) {
-        Task { @MainActor in
-            for remaining in stride(from: 3, through: 1, by: -1) {
-                scrollRegionCountdowns[profile.id] = remaining
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if session.point != nil { break }
-            }
-            ScrollRegionLearningSession.finish(session)
-            scrollRegionCountdowns[profile.id] = nil
-
-            let point = session.point ?? CGEvent(source: nil)?.location
-            guard let point,
-                  let target = ScrollRegionInjector.captureTarget(
-                      bundleIdentifier: profile.bundleIdentifier,
-                      point: point
-                  ),
-                  var updated = settings.customApplicationProfile(id: profile.id)
-            else {
-                scrollRegionMessages[profile.id] = "scroll_region.learn_failed"
-                NSApp.activate(ignoringOtherApps: true)
-                return
-            }
-            updated.scrollRegionTarget = target
-            settings.updateCustomApplicationProfile(updated)
-            scrollRegionMessages[profile.id] = "scroll_region.learn_succeeded"
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    private func testScrollRegion(_ profile: CustomApplicationProfile, direction: ScrollPageDirection) {
-        guard let applicationURL = NSWorkspace.shared.urlForApplication(
-            withBundleIdentifier: profile.bundleIdentifier
-        ) else {
-            scrollRegionMessages[profile.id] = "scroll_region.test_failed"
-            return
-        }
-        let learned = profile.scrollRegionTarget
-        scrollRegionMessages[profile.id] = nil
-
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        configuration.createsNewApplicationInstance = false
-        NSWorkspace.shared.openApplication(at: applicationURL, configuration: configuration) { _, error in
-            guard error == nil else {
-                DispatchQueue.main.async {
-                    scrollRegionMessages[profile.id] = "scroll_region.test_failed"
-                }
-                return
-            }
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.6) {
-                let result = ScrollRegionInjector.scrollPage(
-                    direction: direction,
-                    learnedTarget: learned,
-                    verifyMovement: true
-                )
-                DispatchQueue.main.async {
-                    scrollRegionMessages[profile.id] = scrollRegionTestMessage(for: result)
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            }
-        }
-    }
-
-    private func testScrollEdge(_ profile: CustomApplicationProfile, edge: ScrollEdge) {
-        guard let applicationURL = NSWorkspace.shared.urlForApplication(
-            withBundleIdentifier: profile.bundleIdentifier
-        ) else {
-            scrollRegionMessages[profile.id] = "scroll_region.edge_failed"
-            return
-        }
-        let learned = profile.scrollRegionTarget
-        scrollRegionMessages[profile.id] = nil
-
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        configuration.createsNewApplicationInstance = false
-        NSWorkspace.shared.openApplication(at: applicationURL, configuration: configuration) { _, error in
-            guard error == nil else {
-                DispatchQueue.main.async {
-                    scrollRegionMessages[profile.id] = "scroll_region.edge_failed"
-                }
-                return
-            }
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.6) {
-                let result = ScrollRegionInjector.scrollToEdge(edge, learnedTarget: learned)
-                DispatchQueue.main.async {
-                    if result.outcome == .scrolledToEdge {
-                        scrollRegionMessages[profile.id] =
-                            edge == .top ? "scroll_region.edge_top_done" : "scroll_region.edge_bottom_done"
-                    } else {
-                        scrollRegionMessages[profile.id] = "scroll_region.edge_failed"
-                    }
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            }
-        }
-    }
-
-    private func scrollRegionTestMessage(for result: ScrollPageResult) -> String {
-        switch result.outcome {
-        case .scrolledByPageAction, .scrolledByPixelWheel:
-            switch result.verifiedMovement {
-            case true: return "scroll_region.test_moved"
-            case false: return "scroll_region.test_unconfirmed"
-            case nil: return "scroll_region.test_sent"
-            }
-        case .queued:
-            return "scroll_region.test_sent"
-        case .needsCalibration:
-            return "scroll_region.test_needs_calibration"
-        default:
-            return "scroll_region.test_failed"
-        }
-    }
-
-    private func resetScrollRegion(_ profile: CustomApplicationProfile) {
-        guard var updated = settings.customApplicationProfile(id: profile.id) else { return }
-        updated.scrollRegionTarget = nil
-        settings.updateCustomApplicationProfile(updated)
-        scrollRegionMessages[profile.id] = nil
     }
 
     /// 让用户挑一个 `.app`，返回（或复用）它的配置 ID；是否把它写进按键绑定由调用方决定——
@@ -6905,48 +5892,6 @@ struct SettingsView: View {
             displayName,
             payload
         )
-    }
-
-    private func recordCustomApplicationInput(profileID: UUID) {
-        guard KeyboardInjector.isAccessibilityTrusted else {
-            model.requestAccessibilityPermission()
-            return
-        }
-        guard let profile = settings.customApplicationProfile(id: profileID) else { return }
-        customApplicationLearningStates[profileID] = .recording
-        let savedURL = URL(fileURLWithPath: profile.applicationPath)
-        let applicationURL = Bundle(url: savedURL)?.bundleIdentifier == profile.bundleIdentifier
-            ? savedURL
-            : NSWorkspace.shared.urlForApplication(withBundleIdentifier: profile.bundleIdentifier)
-        guard let applicationURL else {
-            customApplicationLearningStates[profileID] = .applicationMissing
-            return
-        }
-
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        configuration.createsNewApplicationInstance = false
-        NSWorkspace.shared.openApplication(at: applicationURL, configuration: configuration) { _, error in
-            guard error == nil else {
-                DispatchQueue.main.async {
-                    customApplicationLearningStates[profileID] = .openFailed
-                }
-                return
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                let target = KeyboardInjector.captureFocusedAccessibilityTarget(
-                    bundleIdentifier: profile.bundleIdentifier
-                )
-                if let target, var updated = settings.customApplicationProfile(id: profileID) {
-                    updated.accessibilityTarget = target
-                    updated.focusStrategy = .recordedAccessibility
-                    settings.updateCustomApplicationProfile(updated)
-                    settings.markPortableApplicationVerified(updated.id)
-                }
-                customApplicationLearningStates[profileID] = target == nil ? .failed : .succeeded
-                NSApp.activate(ignoringOtherApps: true)
-            }
-        }
     }
 
     private func mappingActionSummary(for button: RemoteButton, trigger: ButtonTrigger,
@@ -7142,7 +6087,6 @@ struct SettingsView: View {
         if action.presetApplication != nil { return "app" }
         switch action {
         case .openCommonPhrases: return "text.quote"
-        case .focusInput: return "scope"
         case .showDesktop: return "macwindow"
         case .appSwitcher: return "command"
         case .volumeUp, .volumeDown, .volumeMute: return "speaker.wave.2"
@@ -7320,17 +6264,8 @@ struct SettingsView: View {
     private var statisticsCalendarPanel: some View {
         ProfilePanel {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("statistics.calendar.title")
-                        .font(.title3.weight(.semibold))
-                    Spacer(minLength: 8)
-                    Text("statistics.calendar.hint")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                        .lineLimit(2)
-                        .frame(maxWidth: 160, alignment: .trailing)
-                }
+                Text("statistics.calendar.title")
+                    .font(.title3.weight(.semibold))
 
                 TimelineView(.everyMinute) { context in
                     StatisticsHeatmap(
@@ -7339,37 +6274,8 @@ struct SettingsView: View {
                         localization: localization
                     )
                 }
-
-                if let selectedStatisticsDate {
-                    HStack {
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 7) {
-                            Text(calendarDateText(selectedStatisticsDate))
-                                .font(.subheadline.weight(.semibold))
-                            Button {
-                                selectedSection = .transcripts
-                            } label: {
-                                Label(
-                                    "statistics.calendar.open_reflections",
-                                    systemImage: "arrow.up.right"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.accentColor)
-                        }
-                        .padding(10)
-                        .background(
-                            Color(nsColor: .controlBackgroundColor),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                    }
-                }
             }
             .frame(maxWidth: .infinity, alignment: .top)
-        }
-        .onAppear {
-            model.refreshTranscriptRecords()
-            model.refreshRecordingAssets()
         }
     }
 
@@ -7390,89 +6296,31 @@ struct SettingsView: View {
                 } else {
                     ForEach(Array(settings.voiceSessionRanking.prefix(10).enumerated()), id: \.element.id) {
                         index, record in
-                        Button {
-                            selectedSection = .transcripts
-                        } label: {
-                            HStack(spacing: 7) {
-                                Text("\(index + 1)")
-                                    .foregroundStyle(Color.accentColor)
-                                    .frame(width: 18, alignment: .leading)
-                                Text(chartDurationText(
-                                    seconds: UsageStatisticsPresentation.wholeSeconds(record.duration)
-                                ))
-                                .monospacedDigit()
-                                Text("·").foregroundStyle(.secondary)
-                                Text(record.applicationName ?? localization.text(
-                                    "statistics.ranking.unknown_app"
-                                )).lineLimit(1)
-                                Spacer(minLength: 3)
-                                Text(voiceSessionDateText(record.endedAt))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 7) {
+                            Text("\(index + 1)")
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 18, alignment: .leading)
+                            Text(chartDurationText(
+                                seconds: UsageStatisticsPresentation.wholeSeconds(record.duration)
+                            ))
+                            .monospacedDigit()
+                            Text("·").foregroundStyle(.secondary)
+                            Text(record.applicationName ?? localization.text(
+                                "statistics.ranking.unknown_app"
+                            )).lineLimit(1)
+                            Spacer(minLength: 3)
+                            Text(voiceSessionDateText(record.endedAt))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 5)
                         if index < min(settings.voiceSessionRanking.count, 10) - 1 {
                             Divider()
                         }
                     }
                 }
-
-                Button {
-                    selectedSection = .transcripts
-                } label: {
-                    HStack(spacing: 4) {
-                        Spacer()
-                        Text("statistics.ranking.view_all")
-                        Image(systemName: "chevron.right")
-                    }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 2)
-            }
-        }
-    }
-
-    private var transcriptHistoryPage: some View {
-        settingsPage {
-            HStack(alignment: .center, spacing: 14) {
-                PageHeader(title: localization.text("statistics.transcripts.title"))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(2)
-                Text(localization.text("statistics.transcripts.privacy"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                Spacer(minLength: 16)
-                Toggle(
-                    "statistics.transcripts.enable",
-                    isOn: $settings.localTranscriptHistoryEnabled
-                )
-                .toggleStyle(.switch)
-                .font(.system(size: 13, weight: .medium))
-                .fixedSize()
-                Toggle(
-                    "statistics.transcripts.recording_enable",
-                    isOn: $settings.localOriginalAudioRecordingEnabled
-                )
-                .toggleStyle(.switch)
-                .font(.system(size: 13, weight: .medium))
-                .fixedSize()
-            }
-        } content: {
-            CompatibilityGlassContainer(spacing: 14) {
-                TranscriptHistorySection(model: model, settings: settings)
             }
         }
     }
@@ -8388,13 +7236,6 @@ struct SettingsView: View {
         return formatter.string(from: date)
     }
 
-    private func calendarDateText(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = localization.locale
-        formatter.setLocalizedDateFormatFromTemplate("yMMMd")
-        return formatter.string(from: date)
-    }
-
     private var statisticsActionRanking: [StatisticsRankingEntry] {
         let metadata = settings.usageMetadata(for: .total)
         var counts: [String: UInt64] = [:]
@@ -8428,8 +7269,7 @@ struct SettingsView: View {
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
         calendar.locale = localization.locale
         return StatisticsCalendarDay.recentDays(
-            settings: settings, endingAt: date, calendar: calendar,
-            records: model.transcriptRecords, assets: model.recordingAssets
+            settings: settings, endingAt: date, calendar: calendar
         )
     }
 
@@ -9270,34 +8110,19 @@ struct StatisticsCalendarDay: Identifiable {
     let date: Date?
     let buttonPressCount: UInt64
     let voiceDuration: TimeInterval
-    let reflectionCount: Int
 
     static func recentDays(
         settings: AppSettings,
         endingAt date: Date = Date(),
-        calendar: Calendar,
-        records: [TranscriptRecord] = [],
-        assets: [RecordingAssetManifest] = []
+        calendar: Calendar
     ) -> [StatisticsCalendarDay] {
-        // Use the same saved date keys and session deduplication as Reflections.
-        let transcriptSessions = Set(records.map(\.sessionID))
-        let entries = records.map(TranscriptHistoryEntry.transcript)
-            + assets.filter { !transcriptSessions.contains($0.sessionID) }
-                .map(TranscriptHistoryEntry.recording)
-        let counts = Dictionary(grouping: entries, by: \.localDateKey).mapValues(\.count)
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
         // Keep the heatmap to the latest 26 weeks so each day remains readable.
         let buckets = settings.dailyUsageStatistics(endingAt: date, days: 26 * 7, calendar: calendar)
         return buckets.map {
             StatisticsCalendarDay(
                 date: $0.startDate,
                 buttonPressCount: $0.statistics.buttonPressCount,
-                voiceDuration: $0.statistics.voiceDuration,
-                reflectionCount: counts[formatter.string(from: $0.startDate), default: 0]
+                voiceDuration: $0.statistics.voiceDuration
             )
         }
     }
@@ -9547,10 +8372,9 @@ private struct StatisticsHeatmap: View {
         guard let date = day.date else { return "" }
         let seconds = UsageStatisticsPresentation.wholeSeconds(day.voiceDuration)
         let duration = String(format: "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
-        return String(
-            format: localization.text("statistics.calendar.summary"),
-            dateText(date), String(day.reflectionCount), String(day.buttonPressCount), duration
-        )
+        let buttonLabel = localization.text("statistics.metric.total_button_count")
+        let voiceLabel = localization.text("statistics.metric.total_voice_duration")
+        return "\(dateText(date))\n\(buttonLabel): \(day.buttonPressCount)\n\(voiceLabel): \(duration)"
     }
 
     private func fillColor(for day: StatisticsCalendarDay) -> Color {

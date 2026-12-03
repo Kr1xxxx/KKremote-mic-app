@@ -39,16 +39,14 @@ struct MIsayBrandIsolationTests {
         let sayAllLock = try #require(ApplicationInstanceGuard.defaultLockURL(brand: .sayAll))
         #expect(misayLock != sayAllLock)
         #expect(misayLock.path.contains("/Application Support/MIsay/.app-instance.lock"))
+    }
 
-        let misayTranscripts = TranscriptArchiveStore.defaultRootDirectoryURL(brand: .misay)
-        let sayAllTranscripts = TranscriptArchiveStore.defaultRootDirectoryURL(brand: .sayAll)
-        #expect(misayTranscripts != sayAllTranscripts)
-        #expect(misayTranscripts.path.contains("/Application Support/MIsay/Transcripts/v1"))
-
-        let misayRecordings = RecordingAssetStore.defaultRootDirectoryURL(brand: .misay)
-        let sayAllRecordings = RecordingAssetStore.defaultRootDirectoryURL(brand: .sayAll)
-        #expect(misayRecordings != sayAllRecordings)
-        #expect(misayRecordings.path.contains("/Application Support/MIsay/Recordings/v1"))
+    @Test func removedFocusAndReflectionFeaturesAreNotExposed() {
+        let sectionRawValues = Set(SettingsSection.allCases.map(\.rawValue))
+        #expect(!sectionRawValues.contains("applications"))
+        #expect(!sectionRawValues.contains("transcripts"))
+        let actionRawValues = Set(ButtonAction.allCases.map(\.rawValue))
+        #expect(!actionRawValues.contains("focusInput"))
     }
 
     @Test func doubaoAudioPolicyPrefersMIsayVirtualMicWhenRunningAsMIsay() {
