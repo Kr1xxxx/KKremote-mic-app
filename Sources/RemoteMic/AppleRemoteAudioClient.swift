@@ -109,17 +109,21 @@ final class AppleRemoteAudioClient {
         }
         token = UUID().uuidString
         let pipe = Pipe()
+        let inputPipe = Pipe()
         let process = Process()
         process.executableURL = helper
-        process.arguments = ["--port", "0", "--token", token]
+        process.arguments = ["--port", "0", "--token-stdin"]
+        process.standardInput = inputPipe
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         process.terminationHandler = { [weak self] process in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.process === process else { return }
                 self.logger("APPLE REMOTE AUDIO helper=terminated status=\(process.terminationStatus)")
                 self.connection?.cancel()
                 self.connection = nil
+                self.inputBuffer.removeAll(keepingCapacity: false)
+                self.outputBuffer.removeAll(keepingCapacity: false)
                 self.helperReady = false
                 self.isCapturing = false
                 self.forceCompleteCaptureStop(reason: "helper_terminated")
@@ -129,7 +133,11 @@ final class AppleRemoteAudioClient {
         }
         do {
             try process.run()
+            try inputPipe.fileHandleForWriting.write(contentsOf: Data("\(token)\n".utf8))
+            try inputPipe.fileHandleForWriting.close()
         } catch {
+            try? inputPipe.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
             reportStatus("unavailable:helper_start_failed")
             logger("APPLE REMOTE AUDIO component=unavailable reason=helper_start_failed \(AppLogger.errorFields(error))")
             return
@@ -139,7 +147,9 @@ final class AppleRemoteAudioClient {
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            self?.consumeHelperOutput(data)
+            DispatchQueue.main.async {
+                self?.consumeHelperOutput(data)
+            }
         }
         logger("APPLE REMOTE AUDIO component=starting helper=present")
         preparePacketStream()
@@ -282,6 +292,8 @@ final class AppleRemoteAudioClient {
         forceCompleteCaptureStop(reason: "client_stop")
         outputPipe?.fileHandleForReading.readabilityHandler = nil
         outputPipe = nil
+        outputBuffer.removeAll(keepingCapacity: false)
+        inputBuffer.removeAll(keepingCapacity: false)
         connection?.cancel()
         connection = nil
         if let process, process.isRunning { process.terminate() }
@@ -295,22 +307,30 @@ final class AppleRemoteAudioClient {
     }
 
     private func consumeHelperOutput(_ data: Data) {
+        guard !stopping, process != nil else { return }
+        if outputBuffer.count + data.count > 64 * 1024 {
+            outputBuffer.removeAll(keepingCapacity: false)
+            return
+        }
         outputBuffer.append(data)
         while let newline = outputBuffer.firstIndex(of: 0x0A) {
             let lineData = outputBuffer.prefix(upTo: newline)
             outputBuffer.removeFirst(outputBuffer.distance(from: outputBuffer.startIndex, to: newline) + 1)
             guard let line = String(data: lineData, encoding: .utf8), line.hasPrefix("READY ") else { continue }
             let fields = line.split(separator: " ")
-            guard fields.count == 2, let portValue = UInt16(fields[1]) else { continue }
+            guard fields.count == 2, let portValue = UInt16(fields[1]), portValue > 0 else { continue }
             connect(port: portValue)
         }
     }
 
     private func connect(port: UInt16) {
-        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        guard port > 0, let endpointPort = NWEndpoint.Port(rawValue: port) else { return }
+        connection?.cancel()
+        inputBuffer.removeAll(keepingCapacity: false)
+        let connection = NWConnection(host: "127.0.0.1", port: endpointPort, using: .tcp)
         self.connection = connection
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            guard let self, let connection, self.connection === connection else { return }
             switch state {
             case .ready:
                 self.helperReady = true
@@ -319,7 +339,7 @@ final class AppleRemoteAudioClient {
                 connection.send(content: AppleRemoteAudioIPC.encode(hello), completion: .contentProcessed { error in
                     if let error { self.logger("APPLE REMOTE AUDIO hello_failed \(AppLogger.errorFields(error))") }
                 })
-                self.receive()
+                self.receive(on: connection)
                 self.logger("APPLE REMOTE AUDIO phase=ipc_ready result=connected")
             case .failed(let error):
                 self.helperReady = false
@@ -330,13 +350,16 @@ final class AppleRemoteAudioClient {
             default: break
             }
         }
-        connection.start(queue: .global(qos: .userInitiated))
+        connection.start(queue: .main)
     }
 
-    private func receive() {
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 512 * 1024) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
+    private func receive(on activeConnection: NWConnection) {
+        activeConnection.receive(minimumIncompleteLength: 1, maximumLength: 512 * 1024) { [weak self, weak activeConnection] data, _, isComplete, error in
+            guard let self, let activeConnection, self.connection === activeConnection else { return }
             if let data, !data.isEmpty {
+                if self.inputBuffer.count + data.count > 2 * 1024 * 1024 {
+                    self.inputBuffer.removeAll(keepingCapacity: false)
+                }
                 self.inputBuffer.append(data)
                 for frame in AppleRemoteAudioIPC.decodeFrames(buffer: &self.inputBuffer) {
                     switch frame.kind {
@@ -382,7 +405,7 @@ final class AppleRemoteAudioClient {
                 }
             }
             if let error { self.logger("APPLE REMOTE AUDIO receive_failed \(AppLogger.errorFields(error))") }
-            if !isComplete && error == nil { self.receive() }
+            if !isComplete && error == nil { self.receive(on: activeConnection) }
         }
     }
 

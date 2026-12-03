@@ -243,7 +243,7 @@ public struct AppleRemoteXPCVoiceParser {
             let acl = Data(blob.dropFirst())
             if isStructurallyValidACL(acl) { return acl }
         }
-        if blob.count >= 9, blob[8] == 0x03 {
+        if blob.count >= 9, blob[blob.index(blob.startIndex, offsetBy: 8)] == 0x03 {
             let acl = Data(blob.dropFirst(9))
             if isStructurallyValidACL(acl) { return acl }
         }
@@ -270,7 +270,8 @@ public struct AppleRemoteXPCVoiceParser {
         guard littleEndianUInt16(packet, at: 6) == 0x0004,
               l2capLength == aclLength - 4,
               l2capLength >= 3 else { return false }
-        return packet[8] == 0x1B || packet[8] == 0x1D
+        let opcode = packet[packet.index(packet.startIndex, offsetBy: 8)]
+        return opcode == 0x1B || opcode == 0x1D
     }
 
     private static func isCompletePacketLoggerRecord(_ data: Data) -> Bool {
@@ -294,13 +295,15 @@ public struct AppleRemoteXPCVoiceParser {
     }
 
     private static func bigEndianUInt32(_ data: Data, at offset: Int) -> UInt32 {
-        (UInt32(data[offset]) << 24)
-            | (UInt32(data[offset + 1]) << 16)
-            | (UInt32(data[offset + 2]) << 8)
-            | UInt32(data[offset + 3])
+        let base = data.index(data.startIndex, offsetBy: offset)
+        return (UInt32(data[base]) << 24)
+            | (UInt32(data[data.index(base, offsetBy: 1)]) << 16)
+            | (UInt32(data[data.index(base, offsetBy: 2)]) << 8)
+            | UInt32(data[data.index(base, offsetBy: 3)])
     }
 
     private static func littleEndianUInt16(_ data: Data, at offset: Int) -> UInt16 {
-        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+        let base = data.index(data.startIndex, offsetBy: offset)
+        return UInt16(data[base]) | (UInt16(data[data.index(base, offsetBy: 1)]) << 8)
     }
 }
