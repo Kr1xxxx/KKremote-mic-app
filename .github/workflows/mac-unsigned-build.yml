@@ -421,8 +421,16 @@ jobs:
               codesign --force --sign - --timestamp=none "$inner"
             fi
           done
-          codesign --force --sign - --timestamp=none "$MISAY_APP"
+          codesign \
+            --force \
+            --timestamp=none \
+            --sign - \
+            --requirements '=designated => identifier "com.misay.app"' \
+            --entitlements "$ROOT/packaging/app.entitlements" \
+            "$MISAY_APP"
           codesign --verify --deep --strict "$MISAY_APP"
+          codesign -d -r- "$MISAY_APP" 2>&1 | grep -Fq 'designated => identifier "com.misay.app"'
+          codesign -d --entitlements - --xml "$MISAY_APP" 2>&1 | grep -Fq 'com.apple.security.device.audio-input'
 
           # Hard verification of MIsay isolation, asset retention, Charts elimination, status icons, and zero brand/spacing leaks
           test "$(plutil -extract CFBundleIdentifier raw -o - "$MISAY_PLIST")" = "com.misay.app"

@@ -1,5 +1,9 @@
 # Version History
 
+## 2.0.22
+
+- Fixes MIsay re-signing in the build workflow to preserve the stable bundle-identifier designated requirement (`designated => identifier "com.misay.app"`) and audio-input entitlements, preventing unnecessary macOS TCC permission resets across updates.
+
 ## 2.0.21
 
 - Aligns the full Settings window with the compact popover's warm off-white tactile aesthetic: adds the MIsay brand header with a live connection status dot and active blue-LED sidebar indicator, plus a two-tone brand & update hero card in General / About.
