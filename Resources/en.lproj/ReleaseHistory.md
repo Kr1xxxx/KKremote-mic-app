@@ -1,5 +1,11 @@
 # Version History
 
+## 2.0.17
+
+- Refreshes and unifies the visual design across the app with warm off-white / matte obsidian surfaces, a refined cream app icon, and consistent hover/pressed states across the popover, Settings window, device cards, mapping canvas, tactile shortcut keycaps, statistics heatmap, and floating HUDs.
+- Upgrades in-app updates with native Sparkle 2 progress-bar downloads and automatic install-and-relaunch.
+- Reduces memory footprint, CPU usage, and app bundle size by releasing the idle audio engine automatically, deferring unused controllers, and pruning unused legacy interfaces beyond Doubao input.
+
 ## 2.0.16 (Pre-release)
 
 - Hardens Apple Remote audio service authentication, local transport isolation, and authorization cleanup so interrupted sessions do not leave temporary system configuration behind.
