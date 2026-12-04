@@ -1344,7 +1344,7 @@ final class AppSettings: ObservableObject {
                 ?? AppBrandIdentity.current.defaultAppIconIdentifier.rawValue
         )
         showDockIcon = defaults.object(forKey: Keys.showDockIcon) == nil
-            ? true
+            ? AppBrandIdentity.current.defaultShowDockIcon
             : defaults.bool(forKey: Keys.showDockIcon)
         showStatusBarIcon = defaults.object(forKey: Keys.showStatusBarIcon) == nil
             ? true

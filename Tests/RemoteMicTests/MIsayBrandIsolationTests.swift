@@ -24,6 +24,14 @@ struct MIsayBrandIsolationTests {
         #expect(misay.preferredVirtualMicName == "MIsay")
         #expect(misay.defaultAppIconIdentifier == .standard)
         #expect(sayAll.defaultAppIconIdentifier == .facetedDuck)
+        #expect(!misay.defaultShowDockIcon)
+        #expect(sayAll.defaultShowDockIcon)
+        #expect(
+            SettingsWindowActivationPolicy.value(
+                showDockIcon: misay.defaultShowDockIcon,
+                isSettingsWindowOpen: false
+            ) == .accessory
+        )
     }
 
     @Test func misayIdentityCanResolveFromInfoDictionaryBrandMode() {

@@ -26,6 +26,7 @@ struct AppBrandIdentity: Equatable, Sendable {
     let preferredVirtualMicUID: String
     let preferredVirtualMicName: String
     let defaultAppIconIdentifier: AppIconIdentifier
+    let defaultShowDockIcon: Bool
 
     static let misay = AppBrandIdentity(
         isMIsay: true,
@@ -37,7 +38,8 @@ struct AppBrandIdentity: Equatable, Sendable {
         logFilePrefix: "misay.app",
         preferredVirtualMicUID: misayVirtualMicUID,
         preferredVirtualMicName: misayVirtualMicName,
-        defaultAppIconIdentifier: .standard
+        defaultAppIconIdentifier: .standard,
+        defaultShowDockIcon: false
     )
 
     static let sayAll = AppBrandIdentity(
@@ -50,7 +52,8 @@ struct AppBrandIdentity: Equatable, Sendable {
         logFilePrefix: "sayall.app",
         preferredVirtualMicUID: sayAllVirtualMicUID,
         preferredVirtualMicName: sayAllVirtualMicName,
-        defaultAppIconIdentifier: .facetedDuck
+        defaultAppIconIdentifier: .facetedDuck,
+        defaultShowDockIcon: true
     )
 
     static func resolve(

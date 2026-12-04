@@ -1,5 +1,9 @@
 # Version History
 
+## 2.0.19
+
+- MIsay now defaults to menu-bar-only mode with the Dock icon hidden by default; it appears only while the Settings window is open and hides again when closed, and can be re-enabled anytime in Settings or the menu bar overflow menu.
+
 ## 2.0.18
 
 - Refreshes all menu bar status template icons (idle and active, 1x and @2x Retina) to remove the old bottom bar, enlarge the sculpted M, and match the new cream app icon and brand mark.

@@ -129,7 +129,7 @@ final class RemoteControlPopoverViewModel: ObservableObject {
     @Published private(set) var macMicrophoneState: MacMicrophoneSessionState = .idle
     @Published private(set) var macMicrophoneSelectedDeviceIsReady: Bool = false
     @Published private(set) var canSendTestTone: Bool = false
-    @Published private(set) var showDockIcon: Bool = true
+    @Published private(set) var showDockIcon: Bool = AppBrandIdentity.current.defaultShowDockIcon
     @Published private(set) var remoteProfiles: [RemoteDeviceProfile] = []
     @Published private(set) var selectedRemoteProfileID: UUID? = nil
     @Published private(set) var connectedRemoteProfileIDs: Set<UUID> = []
