@@ -7018,7 +7018,13 @@ struct SettingsView: View {
                             PopoverRowDivider()
 
                             HStack(spacing: 12) {
-                                SettingsRowIconBadge(systemImage: "globe")
+                                if brand.isMIsay {
+                                    SettingsRowIconBadge(systemImage: "globe")
+                                } else {
+                                    Image(systemName: "globe")
+                                        .font(.title3).frame(width: 34)
+                                        .foregroundStyle(Color.accentColor)
+                                }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("about.preferences.language")
                                         .font(.system(size: 13, weight: .semibold))
@@ -7038,7 +7044,7 @@ struct SettingsView: View {
                                 }
                                 .labelsHidden()
                                 .pickerStyle(.segmented)
-                                .frame(width: 240)
+                                .frame(width: 300)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 9)
@@ -8055,7 +8061,9 @@ private struct CompatibilitySettingsToggleModifier: ViewModifier {
         if AppBrandIdentity.current.isMIsay {
             content.toggleStyle(PopoverIndicatorToggleStyle(showsLabel: showsLabel))
         } else {
-            content.toggleStyle(.switch)
+            content
+                .toggleStyle(.switch)
+                .tint(Color.accentColor)
         }
     }
 }

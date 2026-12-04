@@ -39,7 +39,7 @@ struct SettingsSidebarRow: View {
         .padding(.leading, 9)
         .padding(.trailing, (showsUpdateBadge || isSelected) ? 8 : 9)
         .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
