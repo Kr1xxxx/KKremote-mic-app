@@ -282,6 +282,8 @@ jobs:
           p = sys.argv[1]
           entry_re = re.compile(r'^(\s*"(?:\\.|[^"\\])*")(\s*=\s*")((?:\\.|[^"\\])*)(";\s*(?:/\*.*?\*/\s*)*(?://[^\r\n]*)?\r?\n?)$')
           standalone_sayall = re.compile(r'(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])')
+          cjk_before_misay = re.compile(r'([\u4e00-\u9fff])MIsay')
+          misay_before_cjk = re.compile(r'MIsay([\u4e00-\u9fff])')
           out_lines = []
           with open(p, "r", encoding="utf-8") as f:
               for line in f:
@@ -294,6 +296,8 @@ jobs:
                   val = val.replace("无线麦 SayAll", "MIsay")
                   val = val.replace("SayAll App", "MIsay")
                   val = standalone_sayall.sub("MIsay", val)
+                  val = cjk_before_misay.sub(r'\1 MIsay', val)
+                  val = misay_before_cjk.sub(r'MIsay \1', val)
                   out_lines.append(f"{key}{eq}{val}{tail}")
           with open(p, "w", encoding="utf-8") as f:
               f.writelines(out_lines)
@@ -306,6 +310,8 @@ jobs:
           entry_re = re.compile(r'^(\s*"(?:\\.|[^"\\])*")(\s*=\s*")((?:\\.|[^"\\])*)(";\s*(?:/\*.*?\*/\s*)*(?://[^\r\n]*)?\r?\n?)$')
           standalone_sayall = re.compile(r'(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])')
           dot_sayall = re.compile(r'(?<![A-Za-z0-9_])\.sayall(?![A-Za-z0-9_])')
+          cjk_before_misay = re.compile(r'([\u4e00-\u9fff])MIsay')
+          misay_before_cjk = re.compile(r'MIsay([\u4e00-\u9fff])')
           out_lines = []
           with open(p, "r", encoding="utf-8") as f:
               for line in f:
@@ -322,6 +328,8 @@ jobs:
                       val = val.replace("SayAll App", "MIsay")
                       val = standalone_sayall.sub("MIsay", val)
                       val = dot_sayall.sub(".misay", val)
+                      val = cjk_before_misay.sub(r'\1 MIsay', val)
+                      val = misay_before_cjk.sub(r'MIsay \1', val)
                   out_lines.append(f"{key}{eq}{val}{tail}")
           with open(p, "w", encoding="utf-8") as f:
               f.writelines(out_lines)
@@ -341,6 +349,8 @@ jobs:
           text = text.replace("无线麦 SayAll", "MIsay")
           text = text.replace("SayAll App", "MIsay")
           text = re.sub(r'(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])', 'MIsay', text)
+          text = re.sub(r'([\u4e00-\u9fff])MIsay', r'\1 MIsay', text)
+          text = re.sub(r'MIsay([\u4e00-\u9fff])', r'MIsay \1', text)
           open(p, "w", encoding="utf-8").write(text)
           PY_DOUBAO_DOC
             fi
@@ -414,7 +424,7 @@ jobs:
           codesign --force --sign - --timestamp=none "$MISAY_APP"
           codesign --verify --deep --strict "$MISAY_APP"
 
-          # Hard verification of MIsay isolation, asset retention, Charts elimination, and zero brand leaks
+          # Hard verification of MIsay isolation, asset retention, Charts elimination, status icons, and zero brand/spacing leaks
           test "$(plutil -extract CFBundleIdentifier raw -o - "$MISAY_PLIST")" = "com.misay.app"
           test "$(plutil -extract CFBundleDisplayName raw -o - "$MISAY_PLIST")" = "MIsay"
           test "$(plutil -extract CFBundleExecutable raw -o - "$MISAY_PLIST")" = "MIsay"
@@ -423,6 +433,13 @@ jobs:
           test "$(plutil -extract SayAllBuildChannel raw -o - "$MISAY_PLIST")" = "public"
           ! grep -Fq "com.hd838a.RemoteMic" "$MISAY_PLIST"
           ! grep -Fq "download.sayall.app" "$MISAY_PLIST"
+          for icon_name in \
+            StatusIconTemplate.png \
+            StatusIconTemplate@2x.png \
+            StatusIconActiveTemplate.png \
+            StatusIconActiveTemplate@2x.png; do
+            cmp -s "$ROOT/Resources/MIsay/$icon_name" "$MISAY_APP/Contents/Resources/$icon_name"
+          done
           test -f "$MISAY_APP/Contents/Resources/Onboarding/weixin-app-shortcuts-light.png"
           test -f "$MISAY_APP/Contents/Resources/Onboarding/weixin-app-shortcuts-dark.png"
           test -f "$MISAY_APP/Contents/Resources/Onboarding/feishu-settings-remove-shortcuts-light.png"
@@ -437,7 +454,7 @@ jobs:
             python3 - "$MISAY_APP/Contents/Resources/$lproj/InfoPlist.strings" "$MISAY_APP/Contents/Resources/$lproj/Localizable.strings" "$MISAY_APP/Contents/Resources/$lproj/DoubaoInputMethodCompatibility.md" << 'PY_BRAND_VERIFY'
           import re, sys
           entry_re = re.compile(r'^(\s*"(?:\\.|[^"\\])*")(\s*=\s*")((?:\\.|[^"\\])*)(";\s*(?:/\*.*?\*/\s*)*(?://[^\r\n]*)?\r?\n?)$')
-          leak_re = re.compile(r'无线麦\s*SayAll|(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])')
+          leak_re = re.compile(r'无线麦\s*SayAll|(?<![A-Za-z0-9_])SayAll(?![A-Za-z0-9_])|[\u4e00-\u9fff]MIsay|MIsay[\u4e00-\u9fff]')
           info_strings_path, strings_path, doc_path = sys.argv[1], sys.argv[2], sys.argv[3]
           leaks = []
           unparsed = []
@@ -927,7 +944,7 @@ jobs:
           # Exclude the bundled manual zip from GitHub Release assets so Sparkle & users only see clean DMG + Sparkle ZIP + appcast.
           rm -f release-assets/MIsay-macOS-unsigned.zip
 
-          RELEASE_NOTES="MIsay ${VERSION} (${BUILD}) 独立版（内置 Sparkle 2 EdDSA 无付费签名应用内自动更新）。\n\n- **已有 MIsay（2.0.16 build 493+）**：直接在 App 内点「检查更新」或等待自动检查，进度条下载完成后自动覆盖安装并重启。\n- **首次安装 / 从旧版 2.0.15 升级**：下载 \`MIsay-${VERSION}-${BUILD}-unsigned.dmg\`，首次打开前如遇拦截执行 \`xattr -dr com.apple.quarantine .\`，安装后以后即可全部在 App 内自动更新。"
+          RELEASE_NOTES="MIsay ${VERSION} (${BUILD}) 独立版（内置 Sparkle 2 EdDSA 无付费签名应用内自动更新）。\n\n- **已有 MIsay（build 493+）**：直接在 App 内点「检查更新」或等待自动检查，进度条下载完成后自动覆盖安装并重启。\n- **首次安装 / 从早期无内置更新版本升级**：下载 \`MIsay-${VERSION}-${BUILD}-unsigned.dmg\`，首次打开前如遇拦截执行 \`xattr -dr com.apple.quarantine .\`，安装后以后即可全部在 App 内自动更新。"
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release edit "$TAG_NAME" \

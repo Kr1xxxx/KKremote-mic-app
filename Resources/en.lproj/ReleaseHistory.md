@@ -1,5 +1,10 @@
 # Version History
 
+## 2.0.18
+
+- Refreshes all menu bar status template icons (idle and active, 1x and @2x Retina) to remove the old bottom bar, enlarge the sculpted M, and match the new cream app icon and brand mark.
+- Fixes missing spaces around the app name in localized Chinese copy and adds automated CI verification for menu bar icon parity and typography.
+
 ## 2.0.17
 
 - Refreshes and unifies the visual design across the app with warm off-white / matte obsidian surfaces, a refined cream app icon, and consistent hover/pressed states across the popover, Settings window, device cards, mapping canvas, tactile shortcut keycaps, statistics heatmap, and floating HUDs.
