@@ -26,6 +26,14 @@ struct MIsayBrandIsolationTests {
         #expect(sayAll.defaultAppIconIdentifier == .facetedDuck)
         #expect(!misay.defaultShowDockIcon)
         #expect(sayAll.defaultShowDockIcon)
+        #expect(misay.settingsWindowDefaultSize == CGSize(width: 880, height: 620))
+        #expect(misay.settingsWindowMinSize == CGSize(width: 780, height: 540))
+        #expect(misay.settingsWindowAutosaveName == "MIsaySettingsWindow")
+        #expect(sayAll.settingsWindowDefaultSize == CGSize(width: 1067, height: 760))
+        #expect(sayAll.settingsWindowAutosaveName == "RemoteMicSettings")
+        #expect(RemoteMappingLayout.cardWidth(for: 724) == 264)
+        #expect(RemoteMappingLayout.cardWidth(for: 624) == 214)
+        #expect(RemoteMappingLayout.cardWidth(for: 920) == 300)
         #expect(
             SettingsWindowActivationPolicy.value(
                 showDockIcon: misay.defaultShowDockIcon,

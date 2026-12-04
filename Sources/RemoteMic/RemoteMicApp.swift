@@ -1487,7 +1487,19 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         let styleMask: NSWindow.StyleMask = [
             .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView,
         ]
-        let frameSize = Self.settingsWindowFrameSize
+        let brand = AppBrandIdentity.current
+        let frameSize = brand.isMIsay
+            ? NSSize(
+                width: brand.settingsWindowDefaultSize.width,
+                height: brand.settingsWindowDefaultSize.height
+            )
+            : Self.settingsWindowFrameSize
+        let minFrameSize = brand.isMIsay
+            ? NSSize(
+                width: brand.settingsWindowMinSize.width,
+                height: brand.settingsWindowMinSize.height
+            )
+            : frameSize
         let contentRect = NSWindow.contentRect(
             forFrameRect: NSRect(origin: .zero, size: frameSize),
             styleMask: styleMask
@@ -1512,11 +1524,19 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         window.miniwindowImage = appIconController.catalog.image(
             for: model.settings.appIconIdentifier
         )
-        window.minSize = frameSize
+        window.minSize = minFrameSize
         window.setContentSize(contentRect.size)
-        window.setFrameAutosaveName("RemoteMicSettings")
-        if !window.setFrameUsingName("RemoteMicSettings") {
-            window.center()
+        if brand.isMIsay {
+            let autosaveName = brand.settingsWindowAutosaveName
+            window.setFrameAutosaveName(autosaveName)
+            if !window.setFrameUsingName(autosaveName) {
+                window.center()
+            }
+        } else {
+            window.setFrameAutosaveName("RemoteMicSettings")
+            if !window.setFrameUsingName("RemoteMicSettings") {
+                window.center()
+            }
         }
         return NSWindowController(window: window)
     }

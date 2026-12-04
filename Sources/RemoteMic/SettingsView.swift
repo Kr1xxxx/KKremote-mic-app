@@ -792,7 +792,7 @@ struct SettingsView: View {
         initialConfigurationDropTargeted: Bool = false,
         supplementalSettings: SupplementalSettingsIntegration? = nil,
         sidebarAccountDisplayName: String? = nil,
-        minimumContentSize: CGSize = CGSize(width: 980, height: 732)
+        minimumContentSize: CGSize = AppBrandIdentity.current.settingsMinimumContentSize
     ) {
         self.model = model
         self.buttonProfileImportRequests = buttonProfileImportRequests
@@ -1381,10 +1381,13 @@ struct SettingsView: View {
         @ViewBuilder content: @escaping () -> Content
     ) -> some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
+        let isMIsay = AppBrandIdentity.current.isMIsay
+        let headerHorizontalPadding: CGFloat = isMIsay ? 18 : 22
+        let effectiveContentPadding: CGFloat = isMIsay ? min(contentPadding, 18) : contentPadding
         return VStack(spacing: 0) {
             // 页头：上 8 / 下 8，标题 24、副标题 13，见产品界面规范「Mac 设置窗口页头」。
             header()
-                .padding(.horizontal, 22)
+                .padding(.horizontal, headerHorizontalPadding)
                 .padding(.top, 8)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1395,7 +1398,7 @@ struct SettingsView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 content()
-                    .padding(contentPadding)
+                    .padding(effectiveContentPadding)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .compatibilityScrollEdgeEffect()
@@ -3278,6 +3281,7 @@ struct SettingsView: View {
         @ViewBuilder hardwareCanvas: @escaping () -> HardwareCanvas
     ) -> some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
+        let horizontalInset: CGFloat = AppBrandIdentity.current.isMIsay ? 16 : 22
         return VStack(spacing: 0) {
             // 控制器卡片按底边与页头对齐：卡片高度随控制器和连接状态变化，
             // 只有底边固定在分隔线上，卡片到下方工具行的间距才不会跟着控制器变。
@@ -3287,7 +3291,7 @@ struct SettingsView: View {
                 remoteDeviceSelector()
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, horizontalInset)
             .padding(.top, 8)
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -3372,8 +3376,8 @@ struct SettingsView: View {
                             // 不再常驻页面底部。
                             Color.clear.frame(height: 1).id("mapping-page-bottom")
                         }
-                        .padding(.horizontal, 22)
-                        .padding(.bottom, 22)
+                        .padding(.horizontal, horizontalInset)
+                        .padding(.bottom, horizontalInset)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         // 锚点直接落在内容本身：再放一个零高度占位会在它与首行之间多出一段会滚走的间距。
                         .id("mapping-page-top")
@@ -7977,9 +7981,10 @@ private struct PageHeader: View {
 
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
+        let titleSize: CGFloat = AppBrandIdentity.current.isMIsay ? 20 : 24
         Text(title)
             // 设置窗口页头标题的唯一字号，见产品界面规范「Mac 设置窗口页头」。
-            .font(.system(size: 24, weight: .semibold))
+            .font(.system(size: titleSize, weight: .semibold))
             .foregroundColor(palette.textPrimary)
     }
 }
@@ -7994,12 +7999,13 @@ struct GlassPanel<Content: View>: View {
 
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
+        let padding: CGFloat = AppBrandIdentity.current.isMIsay ? 14 : 16
         let shape = RoundedRectangle(
             cornerRadius: PopoverMetrics.cardCornerRadius,
             style: .continuous
         )
         content
-            .padding(16)
+            .padding(padding)
             .background(shape.fill(palette.cardBackground))
             .clipShape(shape)
             .overlay(shape.strokeBorder(palette.cardBorder, lineWidth: 1))
@@ -8018,12 +8024,13 @@ private struct ProfilePanel<Content: View>: View {
 
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
+        let padding: CGFloat = AppBrandIdentity.current.isMIsay ? 14 : 16
         let shape = RoundedRectangle(
             cornerRadius: PopoverMetrics.cardCornerRadius,
             style: .continuous
         )
         content
-            .padding(16)
+            .padding(padding)
             .background(shape.fill(palette.cardBackground))
             .clipShape(shape)
             .overlay(shape.strokeBorder(palette.cardBorder, lineWidth: 1))

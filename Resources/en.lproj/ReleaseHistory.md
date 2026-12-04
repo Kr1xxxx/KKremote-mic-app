@@ -1,5 +1,9 @@
 # Version History
 
+## 2.0.20
+
+- Refines the full Settings window to a more compact 880×620 default size (freely resizable down to 780×540) with tighter header, card padding, and responsive button-mapping card widths.
+
 ## 2.0.19
 
 - MIsay now defaults to menu-bar-only mode with the Dock icon hidden by default; it appears only while the Settings window is open and hides again when closed, and can be re-enabled anytime in Settings or the menu bar overflow menu.

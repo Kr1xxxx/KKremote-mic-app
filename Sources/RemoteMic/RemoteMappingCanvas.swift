@@ -81,7 +81,7 @@ enum RemoteMappingLayout {
     }
 
     static func cardWidth(for canvasWidth: CGFloat) -> CGFloat {
-        min(300, max(270, (canvasWidth - 260) / 2))
+        min(300, max(206, (canvasWidth - 196) / 2))
     }
 
     static func connectionControlPoints(

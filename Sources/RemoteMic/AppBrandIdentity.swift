@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Single source of truth for runtime brand and storage isolation.
@@ -27,6 +28,10 @@ struct AppBrandIdentity: Equatable, Sendable {
     let preferredVirtualMicName: String
     let defaultAppIconIdentifier: AppIconIdentifier
     let defaultShowDockIcon: Bool
+    let settingsWindowDefaultSize: CGSize
+    let settingsWindowMinSize: CGSize
+    let settingsMinimumContentSize: CGSize
+    let settingsWindowAutosaveName: String
 
     static let misay = AppBrandIdentity(
         isMIsay: true,
@@ -39,7 +44,11 @@ struct AppBrandIdentity: Equatable, Sendable {
         preferredVirtualMicUID: misayVirtualMicUID,
         preferredVirtualMicName: misayVirtualMicName,
         defaultAppIconIdentifier: .standard,
-        defaultShowDockIcon: false
+        defaultShowDockIcon: false,
+        settingsWindowDefaultSize: CGSize(width: 880, height: 620),
+        settingsWindowMinSize: CGSize(width: 780, height: 540),
+        settingsMinimumContentSize: CGSize(width: 780, height: 512),
+        settingsWindowAutosaveName: "MIsaySettingsWindow"
     )
 
     static let sayAll = AppBrandIdentity(
@@ -53,7 +62,11 @@ struct AppBrandIdentity: Equatable, Sendable {
         preferredVirtualMicUID: sayAllVirtualMicUID,
         preferredVirtualMicName: sayAllVirtualMicName,
         defaultAppIconIdentifier: .facetedDuck,
-        defaultShowDockIcon: true
+        defaultShowDockIcon: true,
+        settingsWindowDefaultSize: CGSize(width: 1067, height: 760),
+        settingsWindowMinSize: CGSize(width: 1067, height: 760),
+        settingsMinimumContentSize: CGSize(width: 980, height: 732),
+        settingsWindowAutosaveName: "RemoteMicSettings"
     )
 
     static func resolve(
