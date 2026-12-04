@@ -1966,13 +1966,13 @@ private final class MIsayAutoInstallUserDriver: NSObject, SPUUserDriver {
         standardDriver.showExtractionReceivedProgress(progress)
     }
 
-    func showReadyToInstallAndRelaunch(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
         if autoInstallSessionActive {
             AppLogger.shared.write("UPDATE AUTO_INSTALL phase=relaunch_immediately")
             reply(.install)
             return
         }
-        standardDriver.showReadyToInstallAndRelaunch(reply)
+        standardDriver.showReady(toInstallAndRelaunch: reply)
     }
 
     func showInstallingUpdate(
