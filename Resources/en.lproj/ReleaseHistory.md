@@ -1,5 +1,10 @@
 # Version History
 
+## 2.0.21
+
+- Aligns the full Settings window with the compact popover's warm off-white tactile aesthetic: adds the MIsay brand header with a live connection status dot and active blue-LED sidebar indicator, plus a two-tone brand & update hero card in General / About.
+- Unifies Settings toggles, permission & diagnostic rows, mapping switches, and share cards with blue-LED pill toggles, calm monochrome recessed icon badges, hairline row dividers, and tactile pill buttons.
+
 ## 2.0.20
 
 - Refines the full Settings window to a more compact 880×620 default size (freely resizable down to 780×540) with tighter header, card padding, and responsive button-mapping card widths.

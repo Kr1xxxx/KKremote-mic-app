@@ -247,8 +247,14 @@ struct PopoverPinstripeBackground: View {
 }
 
 struct PopoverIndicatorToggleStyle: ToggleStyle {
+    let showsLabel: Bool
+
+    init(showsLabel: Bool = false) {
+        self.showsLabel = showsLabel
+    }
+
     func makeBody(configuration: Configuration) -> some View {
-        PopoverIndicatorToggleBody(configuration: configuration)
+        PopoverIndicatorToggleBody(configuration: configuration, showsLabel: showsLabel)
     }
 }
 
@@ -258,6 +264,7 @@ private struct PopoverIndicatorToggleBody: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let configuration: ToggleStyleConfiguration
+    let showsLabel: Bool
 
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
@@ -267,7 +274,7 @@ private struct PopoverIndicatorToggleBody: View {
             ? nil
             : .spring(response: 0.22, dampingFraction: 0.82)
 
-        Button {
+        let toggleControl = Button {
             if let transitionAnimation {
                 withAnimation(transitionAnimation) {
                     configuration.isOn.toggle()
@@ -320,6 +327,32 @@ private struct PopoverIndicatorToggleBody: View {
             }
             .toggleStyle(.switch)
         }
+
+        if showsLabel {
+            HStack(spacing: 8) {
+                configuration.label
+                toggleControl
+            }
+        } else {
+            toggleControl
+        }
+    }
+}
+
+struct SettingsRowIconBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let systemImage: String
+
+    var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: PopoverMetrics.pillCornerRadius, style: .continuous)
+        Image(systemName: systemImage)
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundColor(palette.iconSecondary)
+            .frame(width: 28, height: 28)
+            .background(shape.fill(palette.pillBackground))
+            .overlay(shape.strokeBorder(palette.pillBorder, lineWidth: 0.75))
+            .accessibilityHidden(true)
     }
 }
 
