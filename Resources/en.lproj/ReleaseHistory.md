@@ -1,6 +1,6 @@
 # Version History
 
-## 2.0.16 (Pre-release)
+## 2.0.16 (Stable)
 
 - Hardens Apple Remote audio service authentication, local transport isolation, and authorization cleanup so interrupted sessions do not leave temporary system configuration behind.
 - Fixes memory and concurrency safety issues in the Apple Remote touch bridge, Mac microphone voice key monitor, and recording storage for better long-running stability.
