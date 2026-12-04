@@ -1089,7 +1089,7 @@ struct SettingsView: View {
                 currentVersion,
                 size: SettingsPageBehavior.sidebarHeaderVersionFontSize,
                 weight: .regular
-            ),
+            ) + (AppBrandIdentity.current.isMIsay ? 14 : 0),
             rowLabelWidths: rowLabelWidths
         )
     }
@@ -1134,6 +1134,8 @@ struct SettingsView: View {
                     Text(verbatim: sidebarBrandTitle)
                         .font(BrandFont.sidebarTitleFont(size: SettingsPageBehavior.sidebarHeaderTitleFontSize))
                         .foregroundColor(palette.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     HStack(spacing: 5) {
                         if isMIsay {
                             Circle()
@@ -1145,6 +1147,8 @@ struct SettingsView: View {
                             .font(.system(size: SettingsPageBehavior.sidebarHeaderVersionFontSize))
                             .monospacedDigit()
                             .foregroundColor(palette.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }

@@ -300,6 +300,16 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         updaterDelegate: self,
         userDriverDelegate: self
     )
+    private lazy var misayAutoInstallUserDriver = MIsayAutoInstallUserDriver(delegate: self)
+    private lazy var misayUpdater = SPUUpdater(
+        hostBundle: Bundle.main,
+        applicationBundle: Bundle.main,
+        userDriver: misayAutoInstallUserDriver,
+        delegate: self
+    )
+    private var activeSparkleUpdater: SPUUpdater {
+        AppBrandIdentity.current.isMIsay ? misayUpdater : updaterController.updater
+    }
 
     private lazy var misayUpdateChecker = MIsayReleaseUpdateChecker(
         localization: localization,
@@ -1199,12 +1209,12 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                 updateInformation.reset()
                 let policy = UpdateCheckPolicy(checksForPreReleaseUpdates: isEnabled)
                 if updaterStarted {
-                    updaterController.updater.automaticallyChecksForUpdates =
+                    activeSparkleUpdater.automaticallyChecksForUpdates =
                         shouldEnableAutomaticUpdateChecks && policy.allowsBackgroundUpdatePrompts
                 }
                 if shouldEnableAutomaticUpdateChecks, policy.startsUpdaterAutomatically {
                     startUpdaterIfNeeded()
-                    updaterController.updater.resetUpdateCycleAfterShortDelay()
+                    activeSparkleUpdater.resetUpdateCycleAfterShortDelay()
                     refreshUpdateInformation()
                 }
             }
@@ -1253,11 +1263,21 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             UpdateCheckPolicy(
                 checksForPreReleaseUpdates: effectiveChecksForPreReleaseUpdates
             ).allowsBackgroundUpdatePrompts
-        updaterController.updater.automaticallyChecksForUpdates = allowAuto
+        activeSparkleUpdater.automaticallyChecksForUpdates = allowAuto
         if hasConfiguredSelfHostedSparkle {
-            updaterController.updater.automaticallyDownloadsUpdates = allowAuto
+            activeSparkleUpdater.automaticallyDownloadsUpdates = allowAuto
         }
-        updaterController.startUpdater()
+        if AppBrandIdentity.current.isMIsay {
+            do {
+                try misayUpdater.start()
+            } catch {
+                AppLogger.shared.write(
+                    "UPDATE START phase=failed result=error reason=misay_updater_start_failed"
+                )
+            }
+        } else {
+            updaterController.startUpdater()
+        }
         updaterStarted = true
     }
 
@@ -1527,6 +1547,11 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
         window.minSize = minFrameSize
         window.setContentSize(contentRect.size)
         if brand.isMIsay {
+            window.collectionBehavior.insert(.fullScreenNone)
+            if let zoomButton = window.standardWindowButton(.zoomButton) {
+                zoomButton.isHidden = true
+                zoomButton.isEnabled = false
+            }
             let autosaveName = brand.settingsWindowAutosaveName
             window.setFrameAutosaveName(autosaveName)
             if !window.setFrameUsingName(autosaveName) {
@@ -1625,7 +1650,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
     private func performUpdateCheck(_ purpose: UpdateCheckCoordinator.Purpose) {
         let decision = updateChecks.request(
             purpose,
-            sessionInProgress: updaterStarted && updaterController.updater.sessionInProgress
+            sessionInProgress: updaterStarted && activeSparkleUpdater.sessionInProgress
         )
         guard decision == .start else {
             AppLogger.shared.write(
@@ -1698,7 +1723,7 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                 )
             }
             startUpdaterIfNeeded()
-            guard !updaterController.updater.sessionInProgress else {
+            guard !activeSparkleUpdater.sessionInProgress else {
                 let queuedUserCheck = updateChecks.finish(success: false)
                 if purpose == .userInitiated || queuedUserCheck {
                     _ = updateChecks.request(.userInitiated, sessionInProgress: true)
@@ -1708,9 +1733,13 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
             switch purpose {
             case .information:
                 updateInformation.beginChecking()
-                updaterController.updater.checkForUpdateInformation()
+                activeSparkleUpdater.checkForUpdateInformation()
             case .userInitiated:
-                updaterController.checkForUpdates(nil)
+                if AppBrandIdentity.current.isMIsay {
+                    misayUpdater.checkForUpdates()
+                } else {
+                    updaterController.checkForUpdates(nil)
+                }
             }
         }
     }
@@ -1852,5 +1881,124 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+}
+
+/// MIsay 专用的 Sparkle 用户驱动包装层：
+/// 用户主动点击「检查更新」或「更新至 x.x.x」后，直接跳过"要现在下载吗？"和"安装并重新启动？"
+/// 两次确认弹窗，展示原生下载/解压进度条并在就绪后自动安装并重启应用；
+/// 无更新提示、报错弹窗和后台温和提醒仍沿用 `SPUStandardUserDriver`。
+@MainActor
+private final class MIsayAutoInstallUserDriver: NSObject, SPUUserDriver {
+    private let standardDriver: SPUStandardUserDriver
+    private var autoInstallSessionActive = false
+
+    init(delegate: SPUStandardUserDriverDelegate?) {
+        self.standardDriver = SPUStandardUserDriver(hostBundle: Bundle.main, delegate: delegate)
+        super.init()
+    }
+
+    func show(
+        _ request: SPUUpdatePermissionRequest,
+        reply: @escaping (SUUpdatePermissionResponse) -> Void
+    ) {
+        standardDriver.show(request, reply: reply)
+    }
+
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        standardDriver.showUserInitiatedUpdateCheck(cancellation: cancellation)
+    }
+
+    func showUpdateFound(
+        with appcastItem: SUAppcastItem,
+        state: SPUUserUpdateState,
+        reply: @escaping (SPUUserUpdateChoice) -> Void
+    ) {
+        if !appcastItem.isInformationOnlyUpdate && state.userInitiated {
+            autoInstallSessionActive = true
+            AppLogger.shared.write(
+                "UPDATE AUTO_INSTALL phase=confirmed_immediately " +
+                    "version=\(appcastItem.displayVersionString) build=\(appcastItem.versionString)"
+            )
+            reply(.install)
+            return
+        }
+        standardDriver.showUpdateFound(with: appcastItem, state: state, reply: reply)
+    }
+
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
+        guard !autoInstallSessionActive else { return }
+        standardDriver.showUpdateReleaseNotes(with: downloadData)
+    }
+
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {
+        guard !autoInstallSessionActive else { return }
+        standardDriver.showUpdateReleaseNotesFailedToDownloadWithError(error)
+    }
+
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        autoInstallSessionActive = false
+        standardDriver.showUpdateNotFoundWithError(error, acknowledgement: acknowledgement)
+    }
+
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        autoInstallSessionActive = false
+        standardDriver.showUpdaterError(error, acknowledgement: acknowledgement)
+    }
+
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        standardDriver.showDownloadInitiated(cancellation: cancellation)
+    }
+
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        standardDriver.showDownloadDidReceiveExpectedContentLength(expectedContentLength)
+    }
+
+    func showDownloadDidReceiveData(ofLength length: UInt64) {
+        standardDriver.showDownloadDidReceiveData(ofLength: length)
+    }
+
+    func showDownloadDidStartExtractingUpdate() {
+        standardDriver.showDownloadDidStartExtractingUpdate()
+    }
+
+    func showExtractionReceivedProgress(_ progress: Double) {
+        standardDriver.showExtractionReceivedProgress(progress)
+    }
+
+    func showReadyToInstallAndRelaunch(_ reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        if autoInstallSessionActive {
+            AppLogger.shared.write("UPDATE AUTO_INSTALL phase=relaunch_immediately")
+            reply(.install)
+            return
+        }
+        standardDriver.showReadyToInstallAndRelaunch(reply)
+    }
+
+    func showInstallingUpdate(
+        withApplicationTerminated applicationTerminated: Bool,
+        retryTerminatingApplication: @escaping () -> Void
+    ) {
+        standardDriver.showInstallingUpdate(
+            withApplicationTerminated: applicationTerminated,
+            retryTerminatingApplication: retryTerminatingApplication
+        )
+    }
+
+    func showUpdateInstalledAndRelaunched(
+        _ relaunched: Bool,
+        acknowledgement: @escaping () -> Void
+    ) {
+        autoInstallSessionActive = false
+        standardDriver.showUpdateInstalledAndRelaunched(relaunched, acknowledgement: acknowledgement)
+    }
+
+    func dismissUpdateInstallation() {
+        autoInstallSessionActive = false
+        standardDriver.dismissUpdateInstallation()
+    }
+
+    func showUpdateInFocus() {
+        standardDriver.showUpdateInFocus()
     }
 }

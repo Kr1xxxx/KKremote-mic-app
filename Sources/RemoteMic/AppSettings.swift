@@ -331,6 +331,7 @@ final class AppSettings: ObservableObject {
         static let buttonApplicationProfileIDs = "buttonApplicationProfileIDs"
         static let buttonMouseMoveDistances = "buttonMouseMoveDistances"
         static let secondaryButtonBindings = "secondaryButtonBindings"
+        static let misayPowerForceQuitDefaultMigrated = "misay.powerForceQuitDefaultMigrated"
         static let buttonRapidPressEnabled = "buttonRapidPressEnabled"
         static let buttonGestureTimingsByModel = "buttonGestureTimingsByModel"
         static let buttonGestureLearningsByModel = "buttonGestureLearningsByModel"
@@ -1243,13 +1244,13 @@ final class AppSettings: ObservableObject {
             from: defaults,
             corrupted: &corruptedKeys
         ) {
-            buttonBindings = Self.defaultBindings.merging(
+            buttonBindings = Self.defaultButtonBindings().merging(
                 Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in
                     RemoteButton(rawValue: key).map { ($0, value) }
                 })
             ) { _, saved in saved }
         } else {
-            buttonBindings = Self.defaultBindings
+            buttonBindings = Self.defaultButtonBindings()
         }
 
         if let decoded = Self.decodeSetting(
@@ -1324,7 +1325,7 @@ final class AppSettings: ObservableObject {
                 return parsed.isEmpty ? nil : (button, parsed)
             })
         } else {
-            secondaryButtonBindings = [:]
+            secondaryButtonBindings = Self.defaultSecondaryButtonBindings()
         }
 
         let restoredApplicationProfiles = Self.decodeSetting(
@@ -1584,7 +1585,7 @@ final class AppSettings: ObservableObject {
             } ? deduplicated.selectedProfileID : deduplicated.profiles.first?.id
             if let selectedRemoteProfileID,
                let selected = remoteDeviceProfiles.first(where: { $0.id == selectedRemoteProfileID }) {
-                buttonBindings = Self.defaultBindings.merging(selected.mappings.parsedButtonBindings) {
+                buttonBindings = Self.defaultButtonBindings().merging(selected.mappings.parsedButtonBindings) {
                     _, saved in saved
                 }
                 buttonShortcuts = selected.mappings.parsedButtonShortcuts
@@ -1615,6 +1616,53 @@ final class AppSettings: ObservableObject {
             interactionSettings = migrated.mappings.interactionSettings ?? RemoteButtonInteractionSettings()
             remoteDeviceProfiles = [migrated]
             selectedRemoteProfileID = migrated.id
+        }
+        if AppBrandIdentity.current.isMIsay,
+           !defaults.bool(forKey: Keys.misayPowerForceQuitDefaultMigrated) {
+            defaults.set(true, forKey: Keys.misayPowerForceQuitDefaultMigrated)
+            if !experimentalContinuousRecordingEnabled {
+                var migratedAnyProfile = false
+                for index in remoteDeviceProfiles.indices {
+                    let mappings = remoteDeviceProfiles[index].mappings
+                    let singlePower = mappings.parsedButtonBindings[.power]
+                    let hasPowerShortcut = mappings.parsedButtonShortcuts[.power] != nil
+                    let hasPowerAppProfile = mappings.parsedButtonApplicationProfileIDs[.power] != nil
+                    let hasPowerSecondary = !(mappings.parsedSecondaryButtonBindings[.power] ?? [:]).isEmpty
+                    if (singlePower == nil || singlePower == .escape),
+                       !hasPowerShortcut,
+                       !hasPowerAppProfile,
+                       !hasPowerSecondary {
+                        var updatedBindings = mappings.parsedButtonBindings
+                        updatedBindings[.power] = .disabled
+                        var updatedSecondary = mappings.parsedSecondaryButtonBindings
+                        updatedSecondary[.power] = [.longPress: Self.misayDefaultPowerLongPressBinding]
+                        remoteDeviceProfiles[index].mappings = RemoteDeviceMappings(
+                            buttonBindings: updatedBindings,
+                            buttonShortcuts: mappings.parsedButtonShortcuts,
+                            buttonApplicationProfileIDs: mappings.parsedButtonApplicationProfileIDs,
+                            buttonMouseMoveDistances: mappings.parsedButtonMouseMoveDistances,
+                            secondaryButtonBindings: updatedSecondary,
+                            buttonRapidPressEnabled: mappings.parsedButtonRapidPressEnabled,
+                            interactionSettings: mappings.interactionSettings
+                        )
+                        migratedAnyProfile = true
+                    }
+                }
+                if migratedAnyProfile,
+                   let selectedRemoteProfileID,
+                   let selected = remoteDeviceProfiles.first(where: { $0.id == selectedRemoteProfileID }) {
+                    buttonBindings = Self.defaultButtonBindings().merging(selected.mappings.parsedButtonBindings) {
+                        _, saved in saved
+                    }
+                    secondaryButtonBindings = selected.mappings.parsedSecondaryButtonBindings
+                } else if (buttonBindings[.power] == nil || buttonBindings[.power] == .escape),
+                          buttonShortcuts[.power] == nil,
+                          buttonApplicationProfileIDs[.power] == nil,
+                          (secondaryButtonBindings[.power] ?? [:]).isEmpty {
+                    buttonBindings[.power] = .disabled
+                    secondaryButtonBindings[.power] = [.longPress: Self.misayDefaultPowerLongPressBinding]
+                }
+            }
         }
         let storedGestureTimings = Self.decodeSetting(
             [String: RemoteButtonGestureTiming].self,
@@ -2366,9 +2414,9 @@ final class AppSettings: ObservableObject {
 
     private static func defaultRemoteMappings() -> RemoteDeviceMappings {
         RemoteDeviceMappings(
-            buttonBindings: defaultBindings,
+            buttonBindings: defaultButtonBindings(),
             buttonShortcuts: [:],
-            secondaryButtonBindings: [:]
+            secondaryButtonBindings: defaultSecondaryButtonBindings()
         )
     }
 
@@ -2608,14 +2656,14 @@ final class AppSettings: ObservableObject {
     private static func effectiveButtonBindings(
         _ mappings: RemoteDeviceMappings
     ) -> [RemoteButton: ButtonAction] {
-        defaultBindings.merging(mappings.parsedButtonBindings) { _, saved in saved }
+        defaultButtonBindings().merging(mappings.parsedButtonBindings) { _, saved in saved }
     }
 
     private static func isDefaultRemoteMappings(_ mappings: RemoteDeviceMappings) -> Bool {
-        effectiveButtonBindings(mappings) == defaultBindings &&
+        effectiveButtonBindings(mappings) == defaultButtonBindings() &&
             mappings.parsedButtonShortcuts.isEmpty &&
             mappings.parsedButtonApplicationProfileIDs.isEmpty &&
-            mappings.parsedSecondaryButtonBindings.isEmpty &&
+            mappings.parsedSecondaryButtonBindings == defaultSecondaryButtonBindings() &&
             mappings.parsedButtonRapidPressEnabled.isEmpty &&
             (mappings.interactionSettings == nil || mappings.interactionSettings == RemoteButtonInteractionSettings())
     }
@@ -2623,11 +2671,11 @@ final class AppSettings: ObservableObject {
     /// Action payloads are the user-authored mapping. Interaction settings include fields
     /// synthesized by the one-time migration, so they are compared separately.
     private static func hasCustomActionMappings(_ mappings: RemoteDeviceMappings) -> Bool {
-        effectiveButtonBindings(mappings) != defaultBindings ||
+        effectiveButtonBindings(mappings) != defaultButtonBindings() ||
             !mappings.parsedButtonShortcuts.isEmpty ||
             !mappings.parsedButtonApplicationProfileIDs.isEmpty ||
             !mappings.parsedButtonMouseMoveDistances.isEmpty ||
-            !mappings.parsedSecondaryButtonBindings.isEmpty ||
+            mappings.parsedSecondaryButtonBindings != defaultSecondaryButtonBindings() ||
             !mappings.parsedButtonRapidPressEnabled.isEmpty
     }
 
@@ -3142,23 +3190,29 @@ final class AppSettings: ObservableObject {
         if let selectedRemoteProfileID {
             markShortcutRecoveryEvaluated(selectedRemoteProfileID)
         }
-        buttonBindings = Self.defaultBindings
+        let defaultSingle = Self.defaultButtonBindings()
+        let defaultSecondary = Self.defaultSecondaryButtonBindings()
+        buttonBindings = defaultSingle
         buttonShortcuts = [:]
         unifiedBaseBindings.removeAll { $0.remoteProfileID == selectedRemoteProfileID }
         // Legacy unscoped macros remain available on other devices after this reset.
         if let device = selectedRemoteProfileID {
             for inherited in unifiedBaseBindings.filter({ $0.remoteProfileID == nil }) {
-                setBaseBinding(ConfiguredButtonAction(
-                    action: inherited.trigger == .singleClick ? Self.defaultBindings[inherited.button] ?? .disabled : .disabled,
-                    shortcut: nil), for: inherited.button, trigger: inherited.trigger, profileID: device)
+                let fallback: ConfiguredButtonAction = inherited.trigger == .singleClick
+                    ? ConfiguredButtonAction(
+                        action: defaultSingle[inherited.button] ?? .disabled,
+                        shortcut: nil
+                    )
+                    : (defaultSecondary[inherited.button]?[inherited.trigger] ?? .disabled)
+                setBaseBinding(fallback, for: inherited.button, trigger: inherited.trigger, profileID: device)
             }
         }
         buttonApplicationProfileIDs = [:]
-        secondaryButtonBindings = [:]
+        secondaryButtonBindings = defaultSecondary
         buttonRapidPressEnabled = [:]
         if experimentalContinuousRecordingEnabled {
             continuousRecordingPowerBindingBackup = ConfiguredButtonAction(
-                action: .escape,
+                action: defaultSingle[.power] ?? .disabled,
                 shortcut: nil
             )
             setAction(.toggleLongRecording, for: .power, trigger: .singleClick)
@@ -5498,4 +5552,29 @@ final class AppSettings: ObservableObject {
         .playPause: .playPause,
         .mute: .volumeMute,
     ]
+
+    static let misayDefaultPowerLongPressBinding = ConfiguredButtonAction(
+        action: .customShortcut,
+        shortcut: CustomKeyboardShortcut(
+            keyCode: 53,
+            modifierFlags: [.option, .command],
+            keyLabel: "Esc"
+        )
+    )
+
+    static func defaultButtonBindings(
+        isMIsay: Bool = AppBrandIdentity.current.isMIsay
+    ) -> [RemoteButton: ButtonAction] {
+        guard isMIsay else { return defaultBindings }
+        var bindings = defaultBindings
+        bindings[.power] = .disabled
+        return bindings
+    }
+
+    static func defaultSecondaryButtonBindings(
+        isMIsay: Bool = AppBrandIdentity.current.isMIsay
+    ) -> [RemoteButton: [ButtonTrigger: ConfiguredButtonAction]] {
+        guard isMIsay else { return [:] }
+        return [.power: [.longPress: misayDefaultPowerLongPressBinding]]
+    }
 }

@@ -405,4 +405,41 @@ struct MIsayBrandIsolationTests {
             ))
         }
     }
+
+    @Test func misayMappingCanvasScalesProportionallyWhileSayAllStaysFullSize() {
+        #expect(RemoteMappingLayout.canvasScale(for: 866, isMIsay: false) == 1.0)
+        #expect(RemoteMappingLayout.canvasScale(for: 676, isMIsay: false) == 1.0)
+
+        let compactScale = RemoteMappingLayout.canvasScale(for: 676, isMIsay: true)
+        #expect(compactScale > 0.75 && compactScale < 0.80)
+        #expect(RemoteMappingLayout.canvasScale(for: 500, isMIsay: true) == 0.66)
+        #expect(RemoteMappingLayout.canvasScale(for: 920, isMIsay: true) == 0.80)
+    }
+
+    @Test func misayPowerButtonDefaultsToLongPressForceQuit() {
+        let misaySingle = AppSettings.defaultButtonBindings(isMIsay: true)
+        let misaySecondary = AppSettings.defaultSecondaryButtonBindings(isMIsay: true)
+        #expect(misaySingle[.power] == .disabled)
+        #expect(misaySecondary[.power]?[.longPress] == AppSettings.misayDefaultPowerLongPressBinding)
+        #expect(AppSettings.misayDefaultPowerLongPressBinding.action == .customShortcut)
+        #expect(AppSettings.misayDefaultPowerLongPressBinding.shortcut?.keyCode == 53)
+        #expect(AppSettings.misayDefaultPowerLongPressBinding.shortcut?.modifierFlags == [.option, .command])
+
+        #expect(AppSettings.defaultButtonBindings(isMIsay: false)[.power] == .escape)
+        #expect(AppSettings.defaultSecondaryButtonBindings(isMIsay: false).isEmpty)
+    }
+
+    @Test func misayAutoInstallUpdaterAndHiddenFullScreenButtonAreWired() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appSource = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/RemoteMicApp.swift"),
+            encoding: .utf8
+        )
+        #expect(appSource.contains("private final class MIsayAutoInstallUserDriver: NSObject, SPUUserDriver"))
+        #expect(appSource.contains("window.collectionBehavior.insert(.fullScreenNone)"))
+        #expect(appSource.contains("window.standardWindowButton(.zoomButton)"))
+    }
 }

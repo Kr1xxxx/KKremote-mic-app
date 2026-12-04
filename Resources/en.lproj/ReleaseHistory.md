@@ -1,5 +1,12 @@
 # Version History
 
+## 2.0.23
+
+- Proportionally scales down the button-mapping canvas for MIsay's compact Settings window so the remote and both columns of mapping cards fit cleanly without scrolling.
+- Changes MIsay's default Power button mapping to Long-Press Force Quit (⌥⌘Esc) with single click disabled to prevent accidental presses (existing unmodified defaults migrate automatically).
+- Streamlines in-app updates so clicking Update downloads, installs, and relaunches automatically without extra confirmation dialogs.
+- Fixes sidebar version wrapping next to the live connection dot and removes the green full-screen button from the MIsay Settings window.
+
 ## 2.0.22
 
 - Fixes MIsay re-signing in the build workflow to preserve the stable bundle-identifier designated requirement (`designated => identifier "com.misay.app"`) and audio-input entitlements, preventing unnecessary macOS TCC permission resets across updates.

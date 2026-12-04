@@ -84,6 +84,15 @@ enum RemoteMappingLayout {
         min(300, max(206, (canvasWidth - 196) / 2))
     }
 
+    static func canvasScale(
+        for availableWidth: CGFloat,
+        isMIsay: Bool = AppBrandIdentity.current.isMIsay
+    ) -> CGFloat {
+        guard isMIsay else { return 1.0 }
+        let referenceWidth: CGFloat = 866
+        return min(0.80, max(0.66, availableWidth / referenceWidth))
+    }
+
     static func connectionControlPoints(
         start: CGPoint,
         end: CGPoint,
@@ -119,6 +128,7 @@ enum RemoteMappingActionSource {
 struct RemoteMappingCanvas: View {
     @EnvironmentObject private var localization: LocalizationStore
     @Environment(\.colorScheme) private var colorScheme
+    @State private var measuredWidth: CGFloat = 676
 
     @Binding var selectedButton: RemoteButton
     let activeButtons: Set<RemoteButton>
@@ -140,8 +150,19 @@ struct RemoteMappingCanvas: View {
     var reservedButtons: Set<RemoteButton> = []
 
     var body: some View {
+        let isMIsay = AppBrandIdentity.current.isMIsay
+        let containerScale = RemoteMappingLayout.canvasScale(
+            for: measuredWidth,
+            isMIsay: isMIsay
+        )
         GeometryReader { geometry in
-            let metrics = Metrics(width: geometry.size.width)
+            let availableWidth = max(1, geometry.size.width)
+            let scale = RemoteMappingLayout.canvasScale(
+                for: availableWidth,
+                isMIsay: isMIsay
+            )
+            let logicalWidth = scale < 1 ? availableWidth / scale : availableWidth
+            let metrics = Metrics(width: logicalWidth)
             ZStack {
                 MappingRemotePhoto(model: remoteModel)
                     .frame(
@@ -169,8 +190,25 @@ struct RemoteMappingCanvas: View {
                         y: RemoteMappingLayout.canvasHeight * RemoteMappingLayout.voiceTargetY
                     )
             }
+            .frame(width: logicalWidth, height: RemoteMappingLayout.canvasHeight)
+            .scaleEffect(scale, anchor: .top)
+            .frame(
+                width: availableWidth,
+                height: RemoteMappingLayout.canvasHeight * scale,
+                alignment: .top
+            )
+            .onAppear {
+                if abs(measuredWidth - availableWidth) > 0.5 {
+                    measuredWidth = availableWidth
+                }
+            }
+            .onChange(of: availableWidth) { _, newWidth in
+                if abs(measuredWidth - newWidth) > 0.5 {
+                    measuredWidth = newWidth
+                }
+            }
         }
-        .frame(height: RemoteMappingLayout.canvasHeight)
+        .frame(height: RemoteMappingLayout.canvasHeight * containerScale)
     }
 
     private func connectionLines(metrics: Metrics) -> some View {
