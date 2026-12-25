@@ -1012,6 +1012,7 @@ enum AudioConfigurationRetryPolicy {
     }
 }
 
+
 enum DefaultInputFallbackPolicy {
     enum ObservationDecision: Equatable {
         case ignore
@@ -1072,10 +1073,11 @@ enum DefaultInputFallbackPolicy {
         managedFallbackUID: String?,
         lastRememberedUID: String?
     ) -> ObservationDecision {
-        guard let currentUID,
-              currentUID != selectedVirtualUID,
-              currentUID != managedFallbackUID
-        else { return .ignore }
+        guard let currentUID else { return .ignore }
+        if currentUID == selectedVirtualUID {
+            return managedFallbackUID == nil ? .ignore : .clearManagedTransition
+        }
+        guard currentUID != managedFallbackUID else { return .ignore }
         if currentUID == lastRememberedUID {
             return managedFallbackUID == nil ? .ignore : .clearManagedTransition
         }

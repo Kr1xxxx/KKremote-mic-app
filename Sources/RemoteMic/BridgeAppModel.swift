@@ -365,11 +365,6 @@ struct MobileRemoteButtonObservation: Equatable {
     let button: RemoteButton
 }
 
-private struct ManagedDefaultInputTransition {
-    let virtualUID: String
-    let fallbackUID: String
-}
-
 enum BluetoothVoiceStopPolicy {
     /// Remote stop ends capture but must not discard PCM already scheduled for playback.
     static func shouldFlushAudio(handledByFnTapMode _: Bool) -> Bool {
@@ -1795,7 +1790,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var idleVirtualAudioReleaseWorkItem: DispatchWorkItem?
     private var systemAudioSuspensionState = SystemAudioSuspensionState()
     private var pendingSystemWakeBluetoothRecovery = false
-    private var managedDefaultInputTransition: ManagedDefaultInputTransition?
+    private var managedDefaultInputTransition: ManagedDefaultInputTransition? {
+        get { settings.managedDefaultInputTransition }
+        set { settings.managedDefaultInputTransition = newValue }
+    }
     private lazy var audioHardwareListener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
         let properties = Self.audioHardwarePropertyNames(count: count, addresses: addresses)
         self?.scheduleAudioRecovery(reason: "hardware_change", details: "properties=\(properties)")
@@ -2294,7 +2292,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         virtualAudioReleaseGeneration &+= 1
         pendingVirtualAudioRelease = nil
         cancelIdleVirtualAudioRelease()
-        managedDefaultInputTransition = nil
+        // Keep persisted `managedDefaultInputTransition` across app restarts / Sparkle
+        // updates so the next launch still restores the virtual mic unless the user
+        // manually picked another microphone while the app was closed.
         if shouldStopAudioOnPreparationQueue {
             audioPreparationQueue.async { [weak self] in
                 self?.audioOutput.stop()

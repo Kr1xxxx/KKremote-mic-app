@@ -691,6 +691,41 @@ struct RecordingLimitAndPopoverStateTests {
     }
 
     @MainActor
+    @Test func popoverBadgeReportsMissingWhenNonEmptySelectedDeviceIsUnavailable() throws {
+        let suiteName = "RemoteMicTests.PopoverMissingBadge.\(UUID().uuidString)"
+        let defaults = try #require(TestUserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let misayDevice = AudioDeviceInfo(
+            id: 52,
+            uid: DoubaoAudioDevicePolicy.misayDeviceUID,
+            name: DoubaoAudioDevicePolicy.misayDeviceName
+        )
+
+        let staleSettings = AppSettings(defaults: defaults)
+        staleSettings.selectedAudioDeviceUID = "MissingDevice_UID"
+        let staleModel = BridgeAppModel(
+            settings: staleSettings,
+            initialAudioDevices: [misayDevice]
+        )
+        let staleViewModel = RemoteControlPopoverViewModel(model: staleModel)
+        defer { staleViewModel.detach() }
+        #expect(!staleViewModel.isVirtualMicReady)
+        #expect(staleViewModel.virtualMicBadgeState == .missing)
+
+        let emptySettings = AppSettings(defaults: defaults)
+        emptySettings.selectedAudioDeviceUID = ""
+        let emptyModel = BridgeAppModel(
+            settings: emptySettings,
+            initialAudioDevices: [misayDevice]
+        )
+        let emptyViewModel = RemoteControlPopoverViewModel(model: emptyModel)
+        defer { emptyViewModel.detach() }
+        #expect(emptyViewModel.isVirtualMicReady)
+        #expect(emptyViewModel.virtualMicBadgeState == .ready)
+    }
+
+    @MainActor
     @Test func popoverControllerHeadlessContainerLifecycle() throws {
         let suiteName = "RemoteMicTests.PopoverControllerLifecycle.\(UUID().uuidString)"
         let defaults = try #require(TestUserDefaults(suiteName: suiteName))

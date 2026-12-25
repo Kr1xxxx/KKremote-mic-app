@@ -313,6 +313,11 @@ private struct DailyUsageStatistics: Codable {
     }
 }
 
+struct ManagedDefaultInputTransition: Codable, Equatable {
+    let virtualUID: String
+    let fallbackUID: String
+}
+
 final class AppSettings: ObservableObject {
     static let continuousRecordingExperimentAvailable = false
     static let currentOnboardingVersion = 1
@@ -323,6 +328,7 @@ final class AppSettings: ObservableObject {
         static let outputVolumePercent = "outputVolumePercent"
         static let selectedAudioDeviceUID = "selectedAudioDeviceUID"
         static let lastUserSelectedInputDeviceUID = "lastUserSelectedInputDeviceUID"
+        static let managedDefaultInputTransition = "managedDefaultInputTransition"
         static let lastKnownAudioDeviceUID = "lastKnownAudioDeviceUID"
         static let customMappingEnabled = "customMappingEnabled"
         static let legacyExclusiveHID = "exclusiveHID"
@@ -473,6 +479,26 @@ final class AppSettings: ObservableObject {
     var lastUserSelectedInputDeviceUID: String? {
         get { defaults.string(forKey: Keys.lastUserSelectedInputDeviceUID) }
         set { defaults.set(newValue, forKey: Keys.lastUserSelectedInputDeviceUID) }
+    }
+
+    /// Host-local state tracking when MIsay temporarily fell back from the virtual mic to a
+    /// physical input during idle/disconnect. Persisted so Sparkle auto-updates or relaunches
+    /// still know to restore the virtual mic on the next remote session unless the user
+    /// manually selected a different microphone in the meantime.
+    var managedDefaultInputTransition: ManagedDefaultInputTransition? {
+        get {
+            guard let data = defaults.data(forKey: Keys.managedDefaultInputTransition) else {
+                return nil
+            }
+            return try? JSONDecoder().decode(ManagedDefaultInputTransition.self, from: data)
+        }
+        set {
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: Keys.managedDefaultInputTransition)
+            } else {
+                defaults.removeObject(forKey: Keys.managedDefaultInputTransition)
+            }
+        }
     }
     private(set) var lastKnownAudioDeviceUID: String
 

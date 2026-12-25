@@ -1436,6 +1436,38 @@ struct VirtualAudioConnectionLifecycleTests {
             managedFallbackUID: "built-in-fallback",
             lastRememberedUID: "old-usb"
         ) == .clearManagedTransition)
+        #expect(DefaultInputFallbackPolicy.observationDecision(
+            currentUID: "virtual",
+            selectedVirtualUID: "virtual",
+            managedFallbackUID: "built-in-fallback",
+            lastRememberedUID: "built-in-fallback"
+        ) == .clearManagedTransition)
+        #expect(DefaultInputFallbackPolicy.observationDecision(
+            currentUID: "virtual",
+            selectedVirtualUID: "virtual",
+            managedFallbackUID: nil,
+            lastRememberedUID: "built-in-fallback"
+        ) == .ignore)
+    }
+
+    @Test func managedDefaultInputTransitionPersistsAcrossSettingsRestart() throws {
+        let suiteName = "RemoteMicTests.ManagedDefaultInput.\(UUID().uuidString)"
+        let defaults = try #require(TestUserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = AppSettings(defaults: defaults)
+        let expected = ManagedDefaultInputTransition(
+            virtualUID: "MIsayV2ch_UID",
+            fallbackUID: "BuiltInMicrophoneDevice"
+        )
+        first.managedDefaultInputTransition = expected
+
+        let relaunched = AppSettings(defaults: defaults)
+        #expect(relaunched.managedDefaultInputTransition == expected)
+
+        relaunched.managedDefaultInputTransition = nil
+        let cleared = AppSettings(defaults: defaults)
+        #expect(cleared.managedDefaultInputTransition == nil)
     }
 
     @Test func healthyBoundOutputIgnoresUnrelatedHardwareChanges() {

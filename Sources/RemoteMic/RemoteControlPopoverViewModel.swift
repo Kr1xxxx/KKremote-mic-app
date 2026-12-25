@@ -558,8 +558,9 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         setIfChanged(\.hasCompatibleVirtualMic, to: hasCompatible)
 
         let routingEnabled = settings.voiceAudioRoutingEnabled
+        let hasUnselectedAutoCandidate = settings.selectedAudioDeviceUID.isEmpty && hasCompatible
         let ready = routingEnabled
-            && (model.isAudioOutputReady || compatibleSelected || (selectedDevice == nil && hasCompatible))
+            && (model.isAudioOutputReady || compatibleSelected || hasUnselectedAutoCandidate)
         setIfChanged(\.isVirtualMicReady, to: ready)
 
         let badgeState: PopoverVirtualMicBadgeState = {
