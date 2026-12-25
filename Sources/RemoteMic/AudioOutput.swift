@@ -100,6 +100,7 @@ enum VoiceOutputDevicePolicy {
 
 enum VirtualAudioSelectionRecoverySource: String, Equatable {
     case currentSelection = "current_selection"
+    case brandDriverMigration = "brand_driver_migration"
     case rememberedSelection = "remembered_selection"
     case uniqueHistoricalCandidate = "unique_historical_candidate"
     case none
@@ -125,7 +126,8 @@ enum VirtualAudioSelectionRecoveryPolicy {
         selectedUID: String,
         rememberedUID: String,
         availableDevices: [AudioDeviceInfo],
-        hasHistoricalConfiguration: Bool
+        hasHistoricalConfiguration: Bool,
+        brand: AppBrandIdentity = .current
     ) -> VirtualAudioSelectionRecoveryDecision {
         let supported = availableDevices.filter {
             switch VirtualAudioDeviceDiagnosticKind.classify($0) {
@@ -135,23 +137,65 @@ enum VirtualAudioSelectionRecoveryPolicy {
         }
 
         if !selectedUID.isEmpty {
-            let selectedDevice = availableDevices.first { $0.uid == selectedUID }
+            if let selectedDevice = availableDevices.first(where: { $0.uid == selectedUID }) {
+                return VirtualAudioSelectionRecoveryDecision(
+                    uid: selectedUID,
+                    source: .currentSelection,
+                    reason: nil,
+                    kind: VirtualAudioDeviceDiagnosticKind.classify(selectedDevice),
+                    supportedCandidateCount: supported.count
+                )
+            }
+            if let migrated = DoubaoAudioDevicePolicy.equivalentAvailableDevice(
+                for: selectedUID,
+                in: availableDevices,
+                brand: brand
+            ) {
+                return VirtualAudioSelectionRecoveryDecision(
+                    uid: migrated.uid,
+                    source: .brandDriverMigration,
+                    reason: nil,
+                    kind: VirtualAudioDeviceDiagnosticKind.classify(migrated),
+                    supportedCandidateCount: supported.count
+                )
+            }
             return VirtualAudioSelectionRecoveryDecision(
                 uid: selectedUID,
                 source: .currentSelection,
                 reason: nil,
-                kind: VirtualAudioDeviceDiagnosticKind.classify(selectedDevice),
+                kind: .unavailable,
                 supportedCandidateCount: supported.count
             )
         }
 
         if !rememberedUID.isEmpty {
-            let rememberedDevice = availableDevices.first { $0.uid == rememberedUID }
+            if let rememberedDevice = availableDevices.first(where: { $0.uid == rememberedUID }) {
+                return VirtualAudioSelectionRecoveryDecision(
+                    uid: rememberedDevice.uid,
+                    source: .rememberedSelection,
+                    reason: nil,
+                    kind: VirtualAudioDeviceDiagnosticKind.classify(rememberedDevice),
+                    supportedCandidateCount: supported.count
+                )
+            }
+            if let migrated = DoubaoAudioDevicePolicy.equivalentAvailableDevice(
+                for: rememberedUID,
+                in: availableDevices,
+                brand: brand
+            ) {
+                return VirtualAudioSelectionRecoveryDecision(
+                    uid: migrated.uid,
+                    source: .brandDriverMigration,
+                    reason: nil,
+                    kind: VirtualAudioDeviceDiagnosticKind.classify(migrated),
+                    supportedCandidateCount: supported.count
+                )
+            }
             return VirtualAudioSelectionRecoveryDecision(
-                uid: rememberedDevice?.uid,
-                source: rememberedDevice == nil ? .none : .rememberedSelection,
-                reason: rememberedDevice == nil ? .rememberedDeviceUnavailable : nil,
-                kind: VirtualAudioDeviceDiagnosticKind.classify(rememberedDevice),
+                uid: nil,
+                source: .none,
+                reason: .rememberedDeviceUnavailable,
+                kind: .unavailable,
                 supportedCandidateCount: supported.count
             )
         }

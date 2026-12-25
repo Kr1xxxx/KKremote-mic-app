@@ -23,6 +23,22 @@ enum DoubaoAudioDevicePolicy {
             name == legacyDeviceName
     }
 
+    static func isBuiltInDriverUID(_ uid: String) -> Bool {
+        uid == misayDeviceUID || uid == deviceUID
+    }
+
+    static func equivalentAvailableDevice(
+        for uid: String,
+        in devices: [AudioDeviceInfo],
+        brand: AppBrandIdentity = .current
+    ) -> AudioDeviceInfo? {
+        guard isBuiltInDriverUID(uid) else { return nil }
+        if let exact = devices.first(where: { $0.uid == uid }) {
+            return exact
+        }
+        return device(in: devices, brand: brand)
+    }
+
     static func device(
         in devices: [AudioDeviceInfo],
         brand: AppBrandIdentity = .current

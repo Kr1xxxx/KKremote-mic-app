@@ -3167,9 +3167,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             if !voiceAudioRoutingEnabled {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.started, self.audioStartupGeneration == generation else { return }
+                    let shouldPersistRecoveredSelection =
+                        self.settings.selectedAudioDeviceUID.isEmpty ||
+                        (selection.source == .brandDriverMigration &&
+                            self.settings.selectedAudioDeviceUID == selectedDeviceUID)
                     if selection.source != .currentSelection,
                        let recoveredUID = selection.uid,
-                       self.settings.selectedAudioDeviceUID.isEmpty {
+                       shouldPersistRecoveredSelection {
                         self.settings.selectedAudioDeviceUID = recoveredUID
                     }
                     self.audioStartupPending = false
@@ -3203,10 +3207,14 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                         }
                         return
                     }
+                    let shouldPersistRecoveredSelection =
+                        self.settings.selectedAudioDeviceUID.isEmpty ||
+                        (selection.source == .brandDriverMigration &&
+                            self.settings.selectedAudioDeviceUID == selectedDeviceUID)
                     if configured,
                        selection.source != .currentSelection,
                        let recoveredUID = selection.uid,
-                       self.settings.selectedAudioDeviceUID.isEmpty {
+                       shouldPersistRecoveredSelection {
                         self.settings.selectedAudioDeviceUID = recoveredUID
                         AppLogger.shared.write(
                             "AUDIO SELECTION RECOVERY phase=completed result=restored " +
@@ -3533,6 +3541,14 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
 
         var autoSelected = false
+        let previousUID = settings.selectedAudioDeviceUID
+        let resolvedUID = migrateStaleBuiltInAudioSelectionIfNeeded(
+            in: audioDevices,
+            reason: "voice_audio_routing_enabled"
+        )
+        if resolvedUID != previousUID {
+            autoSelected = true
+        }
         if settings.selectedAudioDeviceUID.isEmpty {
             if let preferred = DoubaoAudioDevicePolicy.device(in: audioDevices)
                 ?? audioDevices.first(where: {
@@ -3758,7 +3774,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             invalidatePendingAudioRecovery()
         }
         let generation = audioConfigurationGeneration
-        let deviceUID = settings.selectedAudioDeviceUID
+        let deviceUID = audioDevices.isEmpty
+            ? settings.selectedAudioDeviceUID
+            : migrateStaleBuiltInAudioSelectionIfNeeded(in: audioDevices, reason: reason)
         AppLogger.shared.write("AUDIO REBIND begin reason=\(reason) state={\(audioOutput.diagnosticState())}")
         // 音量作用在写缓冲的出口，重启链路不会丢；这里再同步一次，避免外部重建后回到 100%。
         audioOutput.setOutputLevelPercent(settings.outputVolumePercent)
@@ -4109,7 +4127,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                               self.started,
                               self.audioRecoveryGeneration == generation
                         else { return }
-                        let selectedUID = self.settings.selectedAudioDeviceUID
+                        let selectedUID = self.migrateStaleBuiltInAudioSelectionIfNeeded(
+                            in: devices,
+                            reason: "hardware_change"
+                        )
                         let selectedAvailable = !selectedUID.isEmpty &&
                             devices.contains { $0.uid == selectedUID }
                         let snapshot = self.audioOutput.diagnosticSnapshot()
@@ -10938,6 +10959,30 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var selectedAudioDeviceIsAvailable: Bool {
         let selectedUID = settings.selectedAudioDeviceUID
         return !selectedUID.isEmpty && audioDevices.contains { $0.uid == selectedUID }
+    }
+
+    @discardableResult
+    private func migrateStaleBuiltInAudioSelectionIfNeeded(
+        in devices: [AudioDeviceInfo],
+        reason: String
+    ) -> String {
+        let currentUID = settings.selectedAudioDeviceUID
+        guard !currentUID.isEmpty,
+              !devices.contains(where: { $0.uid == currentUID }),
+              let migrated = DoubaoAudioDevicePolicy.equivalentAvailableDevice(
+                  for: currentUID,
+                  in: devices
+              ),
+              migrated.uid != currentUID
+        else { return currentUID }
+        settings.selectedAudioDeviceUID = migrated.uid
+        AppLogger.shared.write(
+            "AUDIO SELECTION RECOVERY phase=completed result=restored " +
+                "source=\(VirtualAudioSelectionRecoverySource.brandDriverMigration.rawValue) " +
+                "reason=\(AppLogger.stableToken(reason)) " +
+                "kind=\(VirtualAudioDeviceDiagnosticKind.classify(migrated).rawValue)"
+        )
+        return migrated.uid
     }
 
     private func releaseVirtualAudioOutputIfUnused(

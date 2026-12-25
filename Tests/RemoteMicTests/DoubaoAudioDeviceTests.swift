@@ -45,4 +45,39 @@ struct DoubaoAudioDeviceTests {
 
         #expect(DoubaoAudioDevicePolicy.device(in: [physicalDevice]) == nil)
     }
+
+    @Test func equivalentAvailableDeviceMigratesBetweenBuiltInBrandDriverUIDsOnly() {
+        let misay = AudioDeviceInfo(id: 10, uid: DoubaoAudioDevicePolicy.misayDeviceUID, name: "MIsay")
+        let sayAll = AudioDeviceInfo(id: 11, uid: DoubaoAudioDevicePolicy.deviceUID, name: "SayAll")
+        let blackHole = AudioDeviceInfo(id: 12, uid: "BlackHole2ch_UID", name: "BlackHole 2ch")
+
+        #expect(
+            DoubaoAudioDevicePolicy.equivalentAvailableDevice(
+                for: DoubaoAudioDevicePolicy.deviceUID,
+                in: [misay],
+                brand: .misay
+            ) == misay
+        )
+        #expect(
+            DoubaoAudioDevicePolicy.equivalentAvailableDevice(
+                for: DoubaoAudioDevicePolicy.misayDeviceUID,
+                in: [sayAll],
+                brand: .sayAll
+            ) == sayAll
+        )
+        #expect(
+            DoubaoAudioDevicePolicy.equivalentAvailableDevice(
+                for: DoubaoAudioDevicePolicy.deviceUID,
+                in: [sayAll, misay],
+                brand: .misay
+            ) == sayAll
+        )
+        #expect(
+            DoubaoAudioDevicePolicy.equivalentAvailableDevice(
+                for: blackHole.uid,
+                in: [misay],
+                brand: .misay
+            ) == nil
+        )
+    }
 }

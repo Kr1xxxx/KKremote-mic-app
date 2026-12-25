@@ -325,11 +325,10 @@ enum AgentConfigurationCommand {
 
     private static func supportedAudioDevice() -> AudioDeviceInfo? {
         let devices = CoreAudioDeviceCatalog.outputDevices()
-        return devices.first { device in
-            device.uid == DoubaoAudioDevicePolicy.deviceUID ||
-                device.name == DoubaoAudioDevicePolicy.legacyDeviceName ||
+        return DoubaoAudioDevicePolicy.device(in: devices)
+            ?? devices.first { device in
                 device.name.localizedCaseInsensitiveContains("BlackHole 2ch")
-        }
+            }
     }
 
     private static func controlSource(for model: XiaomiRemoteModel) -> OnboardingControlSource {
