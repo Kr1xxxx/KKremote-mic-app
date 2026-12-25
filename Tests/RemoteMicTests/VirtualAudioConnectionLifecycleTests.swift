@@ -1361,6 +1361,62 @@ struct VirtualAudioConnectionLifecycleTests {
         ))
     }
 
+    @Test func preVoiceTriggerRestoresOnlyWhenManagedFallbackIsActiveAndRoutingEnabled() throws {
+        #expect(DefaultInputFallbackPolicy.shouldRestoreBeforeVoiceTrigger(
+            requiresAudioOutput: true,
+            isMacMicrophoneSession: false,
+            managedVirtualUID: "MIsayV2ch_UID",
+            selectedVirtualUID: "MIsayV2ch_UID",
+            managedFallbackUID: "BuiltInMicrophoneDevice",
+            currentDefaultUID: "BuiltInMicrophoneDevice"
+        ))
+        #expect(!DefaultInputFallbackPolicy.shouldRestoreBeforeVoiceTrigger(
+            requiresAudioOutput: false,
+            isMacMicrophoneSession: false,
+            managedVirtualUID: "MIsayV2ch_UID",
+            selectedVirtualUID: "MIsayV2ch_UID",
+            managedFallbackUID: "BuiltInMicrophoneDevice",
+            currentDefaultUID: "BuiltInMicrophoneDevice"
+        ))
+        #expect(!DefaultInputFallbackPolicy.shouldRestoreBeforeVoiceTrigger(
+            requiresAudioOutput: true,
+            isMacMicrophoneSession: true,
+            managedVirtualUID: "MIsayV2ch_UID",
+            selectedVirtualUID: "MIsayV2ch_UID",
+            managedFallbackUID: "BuiltInMicrophoneDevice",
+            currentDefaultUID: "BuiltInMicrophoneDevice"
+        ))
+        #expect(!DefaultInputFallbackPolicy.shouldRestoreBeforeVoiceTrigger(
+            requiresAudioOutput: true,
+            isMacMicrophoneSession: false,
+            managedVirtualUID: nil,
+            selectedVirtualUID: "MIsayV2ch_UID",
+            managedFallbackUID: nil,
+            currentDefaultUID: "BuiltInMicrophoneDevice"
+        ))
+        #expect(!DefaultInputFallbackPolicy.shouldRestoreBeforeVoiceTrigger(
+            requiresAudioOutput: true,
+            isMacMicrophoneSession: false,
+            managedVirtualUID: "MIsayV2ch_UID",
+            selectedVirtualUID: "MIsayV2ch_UID",
+            managedFallbackUID: "BuiltInMicrophoneDevice",
+            currentDefaultUID: "usb-user-choice"
+        ))
+
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/BridgeAppModel.swift"),
+            encoding: .utf8
+        )
+        #expect(source.contains("reason: \"bluetooth_voice_start_pre_key\""))
+        #expect(source.contains("reason: \"apple_remote_voice_start_pre_key\""))
+        #expect(source.contains("reason: \"chromecast_voice_start_pre_key\""))
+        #expect(source.contains("reason: \"mobile_voice_start_pre_key_\\(source.logName)\""))
+    }
+
     @Test func userChoiceDuringManagedFallbackIsRememberedAndClearsTheTransition() {
         #expect(DefaultInputFallbackPolicy.observationDecision(
             currentUID: "built-in-fallback",

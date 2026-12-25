@@ -3837,6 +3837,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 if configured {
                     self.restoreManagedDefaultInputIfAppropriate(reason: reason)
                     self.scheduleIdleVirtualAudioRelease()
+                } else if reason.contains("voice"), !self.isAudioOutputReady {
+                    self.switchDefaultInputToFallbackIfNeeded(reason: "configure_failed_\(reason)")
                 }
                 let supersededCompletions = self.pendingAudioConfigurationCompletions
                 self.pendingAudioConfigurationCompletions.removeAll()
@@ -7654,6 +7656,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 return
             }
         }
+        restoreManagedDefaultInputBeforeVoiceTriggerIfNeeded(
+            requiresAudioOutput: requiresAudioOutput,
+            reason: "apple_remote_voice_start_pre_key"
+        )
         guard updateVoiceKeyState(
             streaming: true,
             forceSoftware: true,
@@ -7664,6 +7670,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 pendingAppleRemoteVoiceStarts.remove(device)
                 pendingAppleRemoteVoiceAudio.cancel()
                 pendingAppleRemoteVoiceStopRequested = false
+                switchDefaultInputToFallbackIfNeeded(reason: "apple_remote_voice_key_failed")
             }
             siriRemoteFeature.setVoiceTouchSuppressed(false)
             AppLogger.shared.write(
@@ -8362,6 +8369,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         bluetoothVoiceActive = true
         bluetoothVoiceDrainGeneration &+= 1
         bluetoothVoiceDraining = false
+        restoreManagedDefaultInputBeforeVoiceTriggerIfNeeded(
+            requiresAudioOutput: requiresAudioOutput,
+            reason: "bluetooth_voice_start_pre_key"
+        )
         var voiceKeyFailure: VoiceKeyPressFailure?
         guard updateVoiceKeyState(
             streaming: true,
@@ -8379,6 +8390,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             pendingBluetoothVoiceStartIdentifier = nil
             cancelPendingBluetoothVoiceAudio(reason: publicReason)
             pendingBluetoothVoiceStopReason = nil
+            if requiresAudioOutput && !outputReadyAtStart {
+                switchDefaultInputToFallbackIfNeeded(reason: "bluetooth_voice_key_failed")
+            }
             diagnostic.rejectStart(reason: publicReason)
             AppLogger.shared.write(
                 "ATVV STREAM rejected reason=voice_key detail=\(publicReason) " +
@@ -8778,6 +8792,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             _ = bridge.requestMicrophoneClose()
         }
         cancelQueuedBluetoothVoice(reason: reason)
+        switchDefaultInputToFallbackIfNeeded(reason: "bluetooth_voice_\(reason)")
         finishBluetoothVoice(bridge, reason: stopReason)
     }
 
@@ -10497,6 +10512,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return .busy
         }
         cancelVirtualAudioReleaseIfPending(trigger: "mobile_voice_start_\(source.logName)")
+        restoreManagedDefaultInputBeforeVoiceTriggerIfNeeded(
+            requiresAudioOutput: source != .macMicrophone && settings.voiceAudioRoutingEnabled,
+            reason: "mobile_voice_start_pre_key_\(source.logName)"
+        )
         let keyStarted = source.updateVoiceTrigger {
             updateVoiceKeyState(streaming: true, forceSoftware: true, owner: .mobile)
         }
@@ -10976,6 +10995,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
               migrated.uid != currentUID
         else { return currentUID }
         settings.selectedAudioDeviceUID = migrated.uid
+        if let transition = managedDefaultInputTransition,
+           transition.virtualUID == currentUID {
+            managedDefaultInputTransition = ManagedDefaultInputTransition(
+                virtualUID: migrated.uid,
+                fallbackUID: transition.fallbackUID
+            )
+        }
         AppLogger.shared.write(
             "AUDIO SELECTION RECOVERY phase=completed result=restored " +
                 "source=\(VirtualAudioSelectionRecoverySource.brandDriverMigration.rawValue) " +
@@ -11136,11 +11162,24 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         )
     }
 
+    private func restoreManagedDefaultInputBeforeVoiceTriggerIfNeeded(
+        requiresAudioOutput: Bool,
+        reason: String
+    ) {
+        guard requiresAudioOutput,
+              !macMicrophoneState.isActive,
+              managedDefaultInputTransition != nil
+        else { return }
+        restoreManagedDefaultInputIfAppropriate(reason: reason)
+    }
+
     private func restoreManagedDefaultInputIfAppropriate(reason: String) {
         guard !macMicrophoneState.isActive else { return }
         guard let transition = managedDefaultInputTransition else { return }
         let currentDefault = CoreAudioDeviceCatalog.defaultInputDevice()
-        guard DefaultInputFallbackPolicy.shouldRestoreVirtualInput(
+        guard DefaultInputFallbackPolicy.shouldRestoreBeforeVoiceTrigger(
+            requiresAudioOutput: true,
+            isMacMicrophoneSession: macMicrophoneState.isActive,
             managedVirtualUID: transition.virtualUID,
             selectedVirtualUID: settings.selectedAudioDeviceUID,
             managedFallbackUID: transition.fallbackUID,
@@ -12249,6 +12288,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         isChromecastVoiceActive = true
         activeChromecastVoiceOperationID = operationID
         activeChromecastVoiceStartedAt = Date()
+        restoreManagedDefaultInputBeforeVoiceTriggerIfNeeded(
+            requiresAudioOutput: requiresAudioOutput,
+            reason: "chromecast_voice_start_pre_key"
+        )
         guard beginChromecastFunctionKeyDrive() else {
             chromecastVoiceActive = false
             isChromecastVoiceActive = false
@@ -12257,6 +12300,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             if shouldStartConfiguration {
                 pendingChromecastVoiceStart = false
                 pendingChromecastVoiceAudio.cancel()
+                switchDefaultInputToFallbackIfNeeded(reason: "chromecast_voice_key_failed")
             }
             AppLogger.shared.write(
                 "CHROMECAST VOICE phase=failed result=voice_key_press_failed"

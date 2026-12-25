@@ -1042,6 +1042,30 @@ enum DefaultInputFallbackPolicy {
         managedVirtualUID == selectedVirtualUID && currentDefaultUID == managedFallbackUID
     }
 
+    /// Restoring the managed virtual default input BEFORE sending the voice hotkey (`Fn`)
+    /// prevents voice tools (such as Doubao) from capturing the fallback laptop microphone
+    /// while `AVAudioEngine` is still rebinding asynchronously after an idle release.
+    static func shouldRestoreBeforeVoiceTrigger(
+        requiresAudioOutput: Bool,
+        isMacMicrophoneSession: Bool,
+        managedVirtualUID: String?,
+        selectedVirtualUID: String,
+        managedFallbackUID: String?,
+        currentDefaultUID: String?
+    ) -> Bool {
+        guard requiresAudioOutput,
+              !isMacMicrophoneSession,
+              let managedVirtualUID,
+              let managedFallbackUID
+        else { return false }
+        return shouldRestoreVirtualInput(
+            managedVirtualUID: managedVirtualUID,
+            selectedVirtualUID: selectedVirtualUID,
+            managedFallbackUID: managedFallbackUID,
+            currentDefaultUID: currentDefaultUID
+        )
+    }
+
     static func observationDecision(
         currentUID: String?,
         selectedVirtualUID: String,
