@@ -186,15 +186,7 @@ final class AppLogger: PublicDiagnosticEventSink {
 
         guard isEnabled else { return }
         do {
-            try fileManager.createDirectory(
-                at: logDirectoryURL,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            try fileManager.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: logDirectoryURL.path
-            )
+            try ensureLogDirectoryExists()
 
             guard publicKeyDataProvider() != nil else {
                 usesPlaintextFallback = true
@@ -698,12 +690,32 @@ final class AppLogger: PublicDiagnosticEventSink {
         lockDevice = 0
     }
 
+    private func ensureLogDirectoryExists() throws {
+        try fileManager.createDirectory(
+            at: logDirectoryURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try fileManager.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: logDirectoryURL.path
+        )
+    }
+
     private func preparePlaintextLog() throws {
-        let descriptor = Darwin.open(
+        var descriptor = Darwin.open(
             plaintextLogURL.path,
             O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
             mode_t(S_IRUSR | S_IWUSR)
         )
+        if descriptor < 0 && errno == ENOENT {
+            try ensureLogDirectoryExists()
+            descriptor = Darwin.open(
+                plaintextLogURL.path,
+                O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
+                mode_t(S_IRUSR | S_IWUSR)
+            )
+        }
         guard descriptor >= 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
@@ -804,11 +816,19 @@ final class AppLogger: PublicDiagnosticEventSink {
         }
 
         if plaintextDescriptor < 0 {
-            let descriptor = Darwin.open(
+            var descriptor = Darwin.open(
                 plaintextLogURL.path,
                 O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
                 mode_t(S_IRUSR | S_IWUSR)
             )
+            if descriptor < 0 && errno == ENOENT {
+                try ensureLogDirectoryExists()
+                descriptor = Darwin.open(
+                    plaintextLogURL.path,
+                    O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
+                    mode_t(S_IRUSR | S_IWUSR)
+                )
+            }
             guard descriptor >= 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
@@ -840,11 +860,19 @@ final class AppLogger: PublicDiagnosticEventSink {
         if lockDescriptor >= 0 {
             return lockDescriptor
         }
-        let descriptor = Darwin.open(
+        var descriptor = Darwin.open(
             lockURL.path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
             mode_t(S_IRUSR | S_IWUSR)
         )
+        if descriptor < 0 && errno == ENOENT {
+            try ensureLogDirectoryExists()
+            descriptor = Darwin.open(
+                lockURL.path,
+                O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW,
+                mode_t(S_IRUSR | S_IWUSR)
+            )
+        }
         guard descriptor >= 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }

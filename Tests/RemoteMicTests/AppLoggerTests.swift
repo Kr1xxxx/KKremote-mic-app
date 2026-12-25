@@ -400,6 +400,36 @@ struct AppLoggerTests {
             "error_domain=os_status error_code=-50")
     }
 
+    @Test func plaintextLogSelfHealsAfterLogDirectoryRemovedMidRun() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let logURL = root.appendingPathComponent("misay.app-2026-12-25-session-RECOVER1.rmlog")
+        let plaintextURL = root.appendingPathComponent("misay.app-2026-12-25-session-RECOVER1.log")
+        let failures = FailureBox()
+        let logger = AppLogger(
+            logURL: logURL,
+            reportFailure: { failures.values.append($0) },
+            publicKeyDataProvider: { nil }
+        )
+        logger.write("BEFORE_REMOVAL")
+        logger.flush()
+        #expect(fm.fileExists(atPath: plaintextURL.path))
+
+        try fm.removeItem(at: root)
+        failures.values.removeAll()
+
+        logger.write("AFTER_REMOVAL_RECOVERED")
+        logger.flush()
+
+        #expect(failures.values.isEmpty)
+        let text = try String(contentsOf: plaintextURL, encoding: .utf8)
+        #expect(text.contains("AFTER_REMOVAL_RECOVERED"))
+        let attrs = try fm.attributesOfItem(atPath: root.path)
+        let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(posix == 0o700)
+    }
+
     @Test func sharedLoggerIsDisabledForXCTestProcesses() {
         #expect(!AppLogger.shouldEnableSharedLogging(
             arguments: ["/tmp/RemoteMicPackageTests.xctest/Contents/MacOS/RemoteMicPackageTests"],
