@@ -1470,6 +1470,51 @@ struct VirtualAudioConnectionLifecycleTests {
         #expect(cleared.managedDefaultInputTransition == nil)
     }
 
+    @Test func startupAudioPolicyDefersIdleEngineChurnUntilActiveSourceOrRecovery() {
+        #expect(!VirtualAudioStartupPolicy.shouldConfigureAtStartup(
+            voiceAudioRoutingEnabled: true,
+            selectedDeviceUID: "MIsayV2ch_UID",
+            recoverySource: .currentSelection,
+            shouldKeepVirtualAudioActive: false,
+            systemSuspended: false
+        ))
+        #expect(VirtualAudioStartupPolicy.shouldConfigureAtStartup(
+            voiceAudioRoutingEnabled: true,
+            selectedDeviceUID: "MIsayV2ch_UID",
+            recoverySource: .currentSelection,
+            shouldKeepVirtualAudioActive: true,
+            systemSuspended: false
+        ))
+        #expect(VirtualAudioStartupPolicy.shouldConfigureAtStartup(
+            voiceAudioRoutingEnabled: true,
+            selectedDeviceUID: "MIsayV2ch_UID",
+            recoverySource: .brandDriverMigration,
+            shouldKeepVirtualAudioActive: false,
+            systemSuspended: false
+        ))
+        #expect(!VirtualAudioStartupPolicy.shouldConfigureAtStartup(
+            voiceAudioRoutingEnabled: true,
+            selectedDeviceUID: "MIsayV2ch_UID",
+            recoverySource: .brandDriverMigration,
+            shouldKeepVirtualAudioActive: true,
+            systemSuspended: true
+        ))
+        #expect(!VirtualAudioStartupPolicy.shouldConfigureAtStartup(
+            voiceAudioRoutingEnabled: false,
+            selectedDeviceUID: "MIsayV2ch_UID",
+            recoverySource: .brandDriverMigration,
+            shouldKeepVirtualAudioActive: true,
+            systemSuspended: false
+        ))
+        #expect(!VirtualAudioStartupPolicy.shouldConfigureAtStartup(
+            voiceAudioRoutingEnabled: true,
+            selectedDeviceUID: "",
+            recoverySource: .none,
+            shouldKeepVirtualAudioActive: true,
+            systemSuspended: false
+        ))
+    }
+
     @Test func healthyBoundOutputIgnoresUnrelatedHardwareChanges() {
         #expect(VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange(
             reason: "hardware_change",

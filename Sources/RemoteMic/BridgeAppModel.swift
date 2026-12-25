@@ -3141,6 +3141,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         let rememberedDeviceUID = settings.lastKnownAudioDeviceUID
         let hasHistoricalAudioConfiguration = settings.hasHistoricalAudioConfiguration
         let voiceAudioRoutingEnabled = settings.voiceAudioRoutingEnabled
+        let shouldKeepAtStartup = shouldKeepVirtualAudioActive
+        let systemSuspendedAtStartup = systemAudioSuspensionState.isSuspended
         audioStartupPending = true
         AppLogger.shared.write("AUDIO STARTUP scheduled id=\(generation)")
         audioPreparationQueue.async { [weak self] in
@@ -3184,6 +3186,45 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     self.startBluetoothConnections()
                     AppLogger.shared.write(
                         "AUDIO REBIND skipped reason=startup_voice_audio_routing_disabled"
+                    )
+                }
+                return
+            }
+            let resolvedUID = selection.uid ?? ""
+            if !VirtualAudioStartupPolicy.shouldConfigureAtStartup(
+                voiceAudioRoutingEnabled: voiceAudioRoutingEnabled,
+                selectedDeviceUID: resolvedUID,
+                recoverySource: selection.source,
+                shouldKeepVirtualAudioActive: shouldKeepAtStartup,
+                systemSuspended: systemSuspendedAtStartup
+            ) {
+                let selectedDevice = devices.first { $0.uid == resolvedUID }
+                let startupStatus: LocalizedMessage = {
+                    if let selectedDevice {
+                        return LocalizedMessage("audio.output.current_format", arguments: [selectedDevice.name])
+                    }
+                    return resolvedUID.isEmpty
+                        ? LocalizedMessage("audio.output.none_selected")
+                        : LocalizedMessage("audio.output.selected_unavailable")
+                }()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.started, self.audioStartupGeneration == generation else { return }
+                    self.audioStartupPending = false
+                    self.publishAudioDevices(devices)
+                    self.audioStatus = startupStatus
+                    self.isAudioOutputReady = false
+                    self.testToneStatus = selectedDevice != nil
+                        ? LocalizedMessage("audio.test_tone.ready")
+                        : LocalizedMessage("audio.output.none_or_unavailable")
+                    self.startObservingAudioHardware()
+                    self.startBluetoothConnections()
+                    let skipReason = self.systemAudioSuspensionState.isSuspended
+                        ? "startup_system_suspended"
+                        : (resolvedUID.isEmpty
+                            ? "startup_no_selected_device"
+                            : "startup_deferred_until_active_source")
+                    AppLogger.shared.write(
+                        "AUDIO REBIND skipped reason=\(skipReason) selected_available=\(selectedDevice != nil)"
                     )
                 }
                 return

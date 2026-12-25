@@ -1012,6 +1012,28 @@ enum AudioConfigurationRetryPolicy {
     }
 }
 
+enum VirtualAudioStartupPolicy {
+    /// Avoid building and immediately tearing down `AVAudioEngine` at launch when no
+    /// voice source or onboarding page needs it yet; delaying startup BLE discovery by
+    /// 1.5–3s for an idle engine that `bluetooth_not_ready` tears down right afterward
+    /// only adds launch latency and CoreAudio churn. Keep eager startup when startup
+    /// recovery needs configure verification before persisting a recovered selection.
+    static func shouldConfigureAtStartup(
+        voiceAudioRoutingEnabled: Bool,
+        selectedDeviceUID: String,
+        recoverySource: VirtualAudioSelectionRecoverySource,
+        shouldKeepVirtualAudioActive: Bool,
+        systemSuspended: Bool
+    ) -> Bool {
+        guard voiceAudioRoutingEnabled, !selectedDeviceUID.isEmpty, !systemSuspended else {
+            return false
+        }
+        if shouldKeepVirtualAudioActive {
+            return true
+        }
+        return recoverySource != .currentSelection
+    }
+}
 
 enum DefaultInputFallbackPolicy {
     enum ObservationDecision: Equatable {
