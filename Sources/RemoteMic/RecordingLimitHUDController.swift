@@ -196,14 +196,14 @@ struct RecordingLimitHUDCopy: Equatable, Sendable {
             return RecordingLimitHUDCopy(
                 countdownTitle: "录音即将达上限",
                 limitReachedTitle: "已达建议录音时长",
-                positioningPrompt: "录音上限倒计时 · 拖动调整位置",
+                positioningPrompt: "录音上限倒计时（拖动调整位置）",
                 doneButtonTitle: "完成"
             )
         }
         return RecordingLimitHUDCopy(
             countdownTitle: "Recording Limit Soon",
             limitReachedTitle: "Suggested Limit Reached",
-            positioningPrompt: "Recording Limit HUD · Drag to Move",
+            positioningPrompt: "Recording Limit HUD — Drag to Move",
             doneButtonTitle: "Done"
         )
     }

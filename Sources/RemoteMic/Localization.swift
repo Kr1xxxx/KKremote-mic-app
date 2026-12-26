@@ -155,6 +155,14 @@ final class LocalizationStore: ObservableObject {
         return key
     }
 
+    func brandText(_ key: String, brand: AppBrandIdentity = .current) -> String {
+        let value = text(key)
+        guard brand.isMIsay else { return value }
+        return value
+            .replacingOccurrences(of: "无线麦 SayAll", with: brand.displayName)
+            .replacingOccurrences(of: "SayAll", with: brand.displayName)
+    }
+
     func localizedURL(forResource name: String, withExtension extension: String) -> URL? {
         if let localizedURL = resourceBundle.url(
             forResource: name,

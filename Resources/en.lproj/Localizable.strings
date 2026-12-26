@@ -737,7 +737,7 @@
 "about.configuration.title" = "Your Settings";
 "about.configuration.description" = "Transfer audio, button, shortcut, language, appearance, startup, and update settings to another Mac";
 "about.configuration.export" = "Export Configuration…";
-"about.configuration.export_description" = "Save the current settings to a file";
+"about.configuration.export_description" = "Export or import your current settings";
 "about.configuration.backup_description" = "Back up settings, macros, app configurations, and button profiles";
 "about.configuration.import" = "Import Configuration…";
 "about.configuration.import_description" = "Restore settings from a previously exported file";
@@ -1455,6 +1455,8 @@
 "audio.mac_microphone.input" = "Microphone";
 "audio.mac_microphone.none" = "None";
 "audio.mac_microphone.current" = "Current input:";
+"audio.mac_microphone.system_default" = "Default input:";
+"audio.mac_microphone.switch_to_virtual" = "Use %@";
 "audio.mac_microphone.current.remote" = "Device microphone";
 "audio.mac_microphone.fallback" = "Fallback microphone";
 "audio.mac_microphone.fallback_help" = "Talk into the selected microphone when the device isn't in use; selecting one switches the macOS input device; device audio is unaffected.";
@@ -1600,7 +1602,7 @@
 /* Bounded remote recovery and per-device controls. */
 "connection.devices.title" = "Devices";
 "connection.devices.new.title" = "Connect a device";
-"connection.devices.new.detail" = "Run setup again to pair a new device.";
+"connection.devices.new.detail" = "Run setup to pair a new device";
 "connection.devices.history.empty" = "No previously connected devices. New devices will appear here.";
 "connection.history.title" = "Previously connected devices";
 "connection.history.expanded" = "Expanded";
@@ -1739,18 +1741,25 @@
 "popover.hero.title.disconnected" = "Connect a remote or use Mac microphone";
 "popover.hero.subtitle.select_mic" = "Select “%@” in your voice app";
 "popover.hero.subtitle.routing_off" = "Audio routing off — voice key only";
-"popover.hero.subtitle.install_mic" = "No compatible virtual mic found — view setup";
+"popover.hero.subtitle.install_mic" = "No compatible virtual mic found";
+"popover.hero.install_mic_banner" = "Install virtual mic to stream voice";
+"popover.hero.install_mic_action" = "Setup Guide";
 "popover.hero.subtitle.paused" = "Turn on the top switch to resume";
 "popover.hero.event.waiting" = "Waiting for button";
 "popover.hero.event.pressed" = "%@ pressed";
 "popover.hero.event.released" = "%@ released";
 "popover.hero.event.voice_active" = "Voice button held";
 "popover.hero.event.center" = "Center";
-"popover.hero.mic_rate" = "MIC · %@";
+"popover.hero.event.missing_mic" = "Virtual mic required";
+"popover.hero.default_input_mismatch" = "Input: %@";
+"popover.hero.switch_to_virtual_mic" = "Use %@";
+"popover.hero.mic_rate" = "%@";
+"popover.hero.mic_rate_standby" = "Standby";
 "popover.section.voice" = "Voice & Key";
 "popover.badge.virtual_mic_ready" = "Virtual mic ready";
+"popover.badge.virtual_mic_mismatch" = "Input not set";
 "popover.badge.virtual_mic_paused" = "Paused";
-"popover.badge.virtual_mic_missing" = "Install virtual mic";
+"popover.badge.virtual_mic_missing" = "Virtual mic missing";
 "popover.voice.audio_routing.title" = "Stream audio while held";
 "popover.voice.audio_routing.subtitle" = "Output to virtual mic “%@”";
 "popover.voice.audio_routing.subtitle_missing" = "Virtual mic “%@” not found";

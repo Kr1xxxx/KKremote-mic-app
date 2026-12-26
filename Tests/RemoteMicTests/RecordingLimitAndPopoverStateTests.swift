@@ -726,6 +726,87 @@ struct RecordingLimitAndPopoverStateTests {
     }
 
     @MainActor
+    @Test func popoverReportsSystemDefaultInputMismatchOnlyWhenRemoteConnectedAndNotUsingVirtualMic() async throws {
+        let suiteName = "RemoteMicTests.PopoverInputMismatch.\(UUID().uuidString)"
+        let defaults = try #require(TestUserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.selectedAudioDeviceUID = DoubaoAudioDevicePolicy.misayDeviceUID
+        let bleID = UUID()
+        let profileID = settings.registerBluetoothRemote(identifier: bleID)
+
+        let misayMic = AudioDeviceInfo(
+            id: 52,
+            uid: DoubaoAudioDevicePolicy.misayDeviceUID,
+            name: DoubaoAudioDevicePolicy.misayDeviceName
+        )
+        let macMic = AudioDeviceInfo(
+            id: 117,
+            uid: "BuiltInMicrophoneDevice",
+            name: "MacBook Pro麦克风"
+        )
+        let model = BridgeAppModel(
+            settings: settings,
+            initialAudioDevices: [misayMic, macMic],
+            initialSystemDefaultInputDevice: macMic
+        )
+        model.selectRemoteProfile(profileID)
+        let viewModel = RemoteControlPopoverViewModel(model: model)
+        defer { viewModel.detach() }
+        viewModel.attach()
+
+        // Disconnected remote should not alarm the user about using their Mac microphone.
+        #expect(!viewModel.isSystemDefaultInputMismatched)
+        #expect(viewModel.systemDefaultInputName == "MacBook Pro麦克风")
+
+        // Once the remote connects while macOS default input is still on MacBook Pro mic,
+        // surface the mismatch so the user can switch back in one click.
+        let bridge = XiaomiBluetoothBridge(delegate: model, targetIdentifier: bleID)
+        model.bluetoothBridge(bridge, didChange: .ready("Xiaomi Bluetooth Remote 2"))
+        // Drain Combine `.receive(on: DispatchQueue.main)` delivery hop cleanly.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async {
+                continuation.resume()
+            }
+        }
+        #expect(viewModel.isConnected)
+        #expect(viewModel.isSystemDefaultInputMismatched)
+
+        // When macOS default input is already MIsay, there is no mismatch.
+        let matchedModel = BridgeAppModel(
+            settings: settings,
+            initialAudioDevices: [misayMic, macMic],
+            initialSystemDefaultInputDevice: misayMic
+        )
+        matchedModel.selectRemoteProfile(profileID)
+        let matchedBridge = XiaomiBluetoothBridge(delegate: matchedModel, targetIdentifier: bleID)
+        matchedModel.bluetoothBridge(matchedBridge, didChange: .ready("Xiaomi Bluetooth Remote 2"))
+        let matchedVM = RemoteControlPopoverViewModel(model: matchedModel)
+        defer { matchedVM.detach() }
+        #expect(!matchedVM.isSystemDefaultInputMismatched)
+    }
+
+    @Test func brandLocalizationSubstitutesLegacyBrandNameForMIsayOnly() throws {
+        let suiteName = "RemoteMicTests.BrandText.\(UUID().uuidString)"
+        let defaults = try #require(TestUserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        settings.applicationLanguage = .simplifiedChinese
+        let localization = LocalizationStore(
+            settings: settings,
+            resourceBundle: RemoteMicResourceBundle.mainOrDevelopment
+        )
+        let misayText = localization.brandText("about.preferences.show_dock_icon_help", brand: .misay)
+        #expect(misayText.contains("MIsay"))
+        #expect(!misayText.contains("SayAll"))
+
+        let sayAllText = localization.brandText("about.preferences.show_dock_icon_help", brand: .sayAll)
+        #expect(sayAllText.contains("SayAll"))
+    }
+
+    @MainActor
     @Test func popoverControllerHeadlessContainerLifecycle() throws {
         let suiteName = "RemoteMicTests.PopoverControllerLifecycle.\(UUID().uuidString)"
         let defaults = try #require(TestUserDefaults(suiteName: suiteName))

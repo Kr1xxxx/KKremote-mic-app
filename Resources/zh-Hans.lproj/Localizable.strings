@@ -736,7 +736,7 @@
 "about.configuration.title" = "个性化配置";
 "about.configuration.description" = "迁移增益、音频设备、按键映射、快捷键、语言、程序坞 Dock 显示、启动与更新通道设置";
 "about.configuration.export" = "导出配置…";
-"about.configuration.export_description" = "将当前设置导出到文件";
+"about.configuration.export_description" = "导出或导入当前按键与语音设置";
 "about.configuration.backup_description" = "备份设置、组合动作、App 配置和键位方案";
 "about.configuration.import" = "导入配置…";
 "about.configuration.import_description" = "从之前导出的文件恢复设置";
@@ -1454,6 +1454,8 @@
 "audio.mac_microphone.input" = "麦克风";
 "audio.mac_microphone.none" = "无";
 "audio.mac_microphone.current" = "当前收音：";
+"audio.mac_microphone.system_default" = "默认输入：";
+"audio.mac_microphone.switch_to_virtual" = "切回 %@";
 "audio.mac_microphone.current.remote" = "设备麦克风";
 "audio.mac_microphone.fallback" = "备用麦克风";
 "audio.mac_microphone.fallback_help" = "不使用设备时，可直接对所选麦克风说话；选择后会切换 macOS 输入设备；设备收音与此设置无关。";
@@ -1599,7 +1601,7 @@
 /* Bounded remote recovery and per-device controls. */
 "connection.devices.title" = "设备";
 "connection.devices.new.title" = "连接新的设备";
-"connection.devices.new.detail" = "重新运行设置向导，配对新的设备。";
+"connection.devices.new.detail" = "通过设置向导配对新设备";
 "connection.devices.history.empty" = "还没有连接过的设备。连接后会显示在这里。";
 "connection.history.title" = "连接过的设备";
 "connection.history.expanded" = "已展开";
@@ -1710,7 +1712,7 @@
 "action_feedback.action.copied" = "已复制";
 "action_feedback.diagnostics.note" = "不含动作名称、快捷键内容、脚本源码、输入内容或第三方 App 内容。";
 "settings.general.action_feedback.title" = "动作执行结果提示";
-"settings.general.action_feedback.help" = "“关闭所有提示”隐藏成功和失败；“关闭成功提示”只隐藏成功。动作仍会执行，诊断仍会记录。";
+"settings.general.action_feedback.help" = "「关闭所有提示」隐藏成功与失败；「关闭成功提示」仅隐藏成功，动作与诊断记录不受影响。";
 "settings.general.hide_all_action_feedback" = "关闭所有提示";
 "settings.general.hide_action_success_feedback" = "关闭成功提示";
 "action_feedback.open_application_name" = "打开%@";
@@ -1738,18 +1740,25 @@
 "popover.hero.title.disconnected" = "连接遥控器或用 Mac 麦克风";
 "popover.hero.subtitle.select_mic" = "在语音 App 中选择「%@」";
 "popover.hero.subtitle.routing_off" = "已关闭语音音频传入，仅发送语音键";
-"popover.hero.subtitle.install_mic" = "未检测到兼容虚拟麦克风，点击查看安装指引";
+"popover.hero.subtitle.install_mic" = "未检测到兼容虚拟麦克风";
+"popover.hero.install_mic_banner" = "安装虚拟麦后即可语音输入";
+"popover.hero.install_mic_action" = "安装指引";
 "popover.hero.subtitle.paused" = "打开右上角总开关以恢复语音和按键";
 "popover.hero.event.waiting" = "等待按键";
 "popover.hero.event.pressed" = "%@ 按下";
 "popover.hero.event.released" = "%@ 松开";
 "popover.hero.event.voice_active" = "语音键 按住";
 "popover.hero.event.center" = "中间键";
-"popover.hero.mic_rate" = "MIC · %@";
+"popover.hero.event.missing_mic" = "等待安装虚拟麦";
+"popover.hero.default_input_mismatch" = "默认输入：%@";
+"popover.hero.switch_to_virtual_mic" = "切回 %@";
+"popover.hero.mic_rate" = "%@";
+"popover.hero.mic_rate_standby" = "待机";
 "popover.section.voice" = "语音与语音键";
 "popover.badge.virtual_mic_ready" = "虚拟麦就绪";
+"popover.badge.virtual_mic_mismatch" = "系统麦未切回";
 "popover.badge.virtual_mic_paused" = "已暂停";
-"popover.badge.virtual_mic_missing" = "安装虚拟麦";
+"popover.badge.virtual_mic_missing" = "未安装虚拟麦";
 "popover.voice.audio_routing.title" = "按住语音键传入声音";
 "popover.voice.audio_routing.subtitle" = "输出至虚拟麦克风「%@」";
 "popover.voice.audio_routing.subtitle_missing" = "未检测到虚拟麦克风「%@」";

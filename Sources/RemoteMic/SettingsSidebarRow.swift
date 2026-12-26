@@ -24,7 +24,7 @@ struct SettingsSidebarRow: View {
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if showsUpdateBadge {
+            if showsUpdateBadge && !isSelected {
                 Circle()
                     .fill(palette.statusRed)
                     .frame(width: 6, height: 6)

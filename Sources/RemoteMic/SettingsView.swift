@@ -1136,20 +1136,12 @@ struct SettingsView: View {
                         .foregroundColor(palette.textPrimary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                    HStack(spacing: 5) {
-                        if isMIsay {
-                            Circle()
-                                .fill(model.isConnected ? palette.statusGreen : palette.statusInactive)
-                                .frame(width: 6, height: 6)
-                                .accessibilityHidden(true)
-                        }
-                        Text(currentVersion)
-                            .font(.system(size: SettingsPageBehavior.sidebarHeaderVersionFontSize))
-                            .monospacedDigit()
-                            .foregroundColor(palette.textSecondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
+                    Text(currentVersion)
+                        .font(.system(size: SettingsPageBehavior.sidebarHeaderVersionFontSize))
+                        .monospacedDigit()
+                        .foregroundColor(palette.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .padding(.horizontal, SettingsPageBehavior.sidebarRowInset)
@@ -1825,14 +1817,21 @@ struct SettingsView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                     if previouslyConnectedProfiles.isEmpty {
-                        Text(model.connectionStatusText(using: localization))
-                            .font(.system(size: 12))
-                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(model.remoteDiscoveryIsActive ? themePalette.statusAmber : themePalette.statusInactive)
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                            Text(model.connectionStatusText(using: localization))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         Button(model.remoteDiscoveryIsActive ? "connection.history.cancel" : "connection.history.find") {
                             if model.remoteDiscoveryIsActive { model.cancelRemoteDiscovery() }
                             else { model.findRemoteDevices() }
                         }
-                        .compatibilityButtonStyle(.standard)
+                        .compatibilityButtonStyle(model.remoteDiscoveryIsActive ? .standard : .prominent)
                     }
                 }
             }
@@ -1911,7 +1910,7 @@ struct SettingsView: View {
                 .accessibilityLabel(Text("connection.devices.new.title"))
                 .accessibilityHint(Text("connection.devices.new.detail"))
 
-                PopoverRowDivider()
+                PopoverRowDivider(horizontalInset: 0)
 
                 if profiles.isEmpty {
                     Text("connection.history.title")
@@ -1999,7 +1998,7 @@ struct SettingsView: View {
                 .foregroundStyle(tint)
                 .frame(width: 18)
             Text(text)
-                .font(.caption)
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -2010,12 +2009,23 @@ struct SettingsView: View {
     private var audioSettingsPanel: some View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 13) {
-                Text("audio.voice_output.section_title")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(themePalette.textPrimary)
+                HStack(alignment: .center, spacing: 8) {
+                    Text("audio.voice_output.section_title")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(themePalette.textPrimary)
+                    Spacer(minLength: 8)
+                    Button {
+                        model.refreshAudioDevices()
+                    } label: {
+                        Text("audio.action.refresh_devices")
+                    }
+                    .compatibilityButtonStyle(.standard)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
 
                 macMicrophoneControls
-                PopoverRowDivider()
+                PopoverRowDivider(horizontalInset: 0)
 
                 HStack(spacing: 14) {
                     Text("audio.output.title")
@@ -2033,7 +2043,7 @@ struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 270)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .disabled(model.macMicrophoneState.isActive)
                 }
 
@@ -2055,89 +2065,140 @@ struct SettingsView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     OutputVolumeSlider(settings: settings, model: model)
 
-                    Text("audio.volume.help")
-                        .font(.caption)
+                    Text(verbatim: localization.brandText("audio.volume.help"))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                        .padding(.leading, 106)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
                     Text("audio.status.title")
                         .frame(width: 92, alignment: .leading)
-                    Spacer(minLength: 10)
                     Text(model.audioStatus.text(using: localization))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
                 }
 
-                HStack(spacing: 10) {
-                    Button {
-                        model.refreshAudioDevices()
-                    } label: {
-                        Text("audio.action.refresh_devices")
-                    }
-                        .compatibilityButtonStyle(.standard)
-                }
-
-                Text("audio.output.privacy_help")
-                    .font(.caption)
+                Text(verbatim: localization.brandText("audio.output.privacy_help"))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     private var macMicrophoneControls: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            // 先说清楚当前用哪个麦克风，再谈备用麦克风，避免把「所选麦克风」误读成当前输入。
-            HStack(spacing: 6) {
-                Text("audio.mac_microphone.current")
-                Text("audio.mac_microphone.current.remote")
+        let selectedVirtualDevice = model.audioDevices.first {
+            $0.uid == settings.selectedAudioDeviceUID
+        } ?? DoubaoAudioDevicePolicy.device(in: model.audioDevices)
+        let currentSystemInput = model.systemDefaultInputDevice
+        let isSystemInputOnSelectedVirtual = currentSystemInput != nil
+            && currentSystemInput?.uid == selectedVirtualDevice?.uid
+        let isSystemInputMismatched = model.isConnected
+            && settings.voiceAudioRoutingEnabled
+            && model.hasCompatibleVoiceOutputDevice
+            && !model.macMicrophoneEnabled
+            && currentSystemInput != nil
+            && selectedVirtualDevice != nil
+            && !isSystemInputOnSelectedVirtual
+        let currentInputDotColor: Color = {
+            if isSystemInputOnSelectedVirtual {
+                return themePalette.statusGreen
+            }
+            if isSystemInputMismatched {
+                return themePalette.statusAmber
+            }
+            return themePalette.statusInactive
+        }()
+
+        return VStack(alignment: .leading, spacing: 9) {
+            // 实时展示当前 macOS 系统默认输入设备，仅在遥控器已连接且开启语音路由时提示切回虚拟麦。
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(currentInputDotColor)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+
+                if let currentSystemInput {
+                    HStack(spacing: 4) {
+                        Text("audio.mac_microphone.system_default")
+                            .fixedSize()
+                        Text(currentSystemInput.name)
+                            .foregroundStyle(
+                                isSystemInputMismatched
+                                    ? themePalette.statusAmberText
+                                    : themePalette.textPrimary
+                            )
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        Text("audio.mac_microphone.current")
+                        Text(
+                            model.isConnected
+                                ? localization.text("audio.mac_microphone.current.remote")
+                                : (selectedVirtualDevice?.name
+                                    ?? localization.text("audio.mac_microphone.none"))
+                        )
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                if isSystemInputMismatched, let target = selectedVirtualDevice {
+                    Button {
+                        model.switchDefaultInputToSelectedVirtualMic()
+                    } label: {
+                        Text(
+                            LocalizedMessage(
+                                "audio.mac_microphone.switch_to_virtual",
+                                arguments: [target.name]
+                            ).text(using: localization)
+                        )
+                    }
+                    .compatibilityButtonStyle(.standard)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
             }
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
+
             HStack(spacing: 14) {
                 Text("audio.mac_microphone.fallback").frame(width: 92, alignment: .leading)
-                Group {
-                    Picker("audio.mac_microphone.input", selection: Binding(
-                        get: {
-                            model.macMicrophoneDevices.contains { $0.uid == settings.macMicrophoneInputUID }
-                                ? settings.macMicrophoneInputUID
-                                : (model.macMicrophoneDevices.first?.uid ?? "")
-                        },
-                        set: { model.selectMacMicrophoneInput($0) }
-                    )) {
-                        if model.macMicrophoneDevices.isEmpty {
-                            Text("audio.mac_microphone.none").tag("")
-                        } else {
-                            ForEach(model.macMicrophoneDevices, id: \.uid) { device in
-                                Text(device.name).tag(device.uid)
-                            }
+                Picker("audio.mac_microphone.input", selection: Binding(
+                    get: {
+                        model.macMicrophoneDevices.contains { $0.uid == settings.macMicrophoneInputUID }
+                            ? settings.macMicrophoneInputUID
+                            : (model.macMicrophoneDevices.first?.uid ?? "")
+                    },
+                    set: { model.selectMacMicrophoneInput($0) }
+                )) {
+                    if model.macMicrophoneDevices.isEmpty {
+                        Text("audio.mac_microphone.none").tag("")
+                    } else {
+                        ForEach(model.macMicrophoneDevices, id: \.uid) { device in
+                            Text(device.name).tag(device.uid)
                         }
                     }
-                    .labelsHidden()
-                    .disabled(model.macMicrophoneDevices.isEmpty || model.macMicrophoneEnabled)
                 }
+                .labelsHidden()
+                .disabled(model.macMicrophoneDevices.isEmpty || model.macMicrophoneEnabled)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(minWidth: 50, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(-1)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .help(model.macMicrophoneDevices.first(where: { $0.uid == settings.macMicrophoneInputUID })?.name ?? "")
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(model.macMicrophoneState == .recording ? Color.green : Color.secondary)
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                    Text(LocalizedStringKey(model.macMicrophoneState == .armed || model.macMicrophoneState.isActive
-                        ? model.macMicrophoneState.statusKey : "audio.mac_microphone.idle"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(model.macMicrophoneState == .recording ? Color.green : Color.secondary)
-                }
-                .fixedSize()
-                if model.macMicrophoneSelectedDeviceIsReady {
+            }
+
+            if model.macMicrophoneSelectedDeviceIsReady {
+                HStack(spacing: 10) {
                     Button {
                         endMacMicrophoneShortcutCapture()
                         model.toggleMacMicrophone(from: .connectionPage)
@@ -2174,7 +2235,9 @@ struct SettingsView: View {
                     }
                     .disabled(model.macMicrophoneState == .stopping)
                     .fixedSize()
+                    Spacer(minLength: 0)
                 }
+                .padding(.leading, 106)
             }
             Text("audio.mac_microphone.fallback_help")
                 .font(.system(size: 12))
@@ -2198,10 +2261,36 @@ struct SettingsView: View {
             HStack(spacing: 14) {
                 Text("audio.mac_microphone.voice_key").font(.system(size: 12))
                     .frame(width: 92, alignment: .leading)
-                Text(LocalizedStringKey(settings.voiceKeyMode.localizationKey)).font(.system(size: 12))
-                Text(model.macMicrophoneVoiceGesture == .hold
-                    ? "audio.mac_microphone.voice_hold" : "audio.mac_microphone.voice_toggle")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text(LocalizedStringKey(settings.voiceKeyMode.localizationKey))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(themePalette.textPrimary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(themePalette.pillBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(themePalette.pillBorder, lineWidth: 1)
+                        )
+                    Text(model.macMicrophoneVoiceGesture == .hold
+                        ? "audio.mac_microphone.voice_hold" : "audio.mac_microphone.voice_toggle")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(model.macMicrophoneState == .recording ? themePalette.statusGreen : themePalette.statusInactive)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(LocalizedStringKey(model.macMicrophoneState == .armed || model.macMicrophoneState.isActive
+                            ? model.macMicrophoneState.statusKey : "audio.mac_microphone.idle"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(model.macMicrophoneState == .recording ? themePalette.statusGreen : themePalette.textSecondary)
+                    }
+                    .fixedSize()
+                }
             }
         }
     }
@@ -4054,7 +4143,7 @@ struct SettingsView: View {
                         "connection.voice_key_mode.mismatch.title",
                         arguments: [localization.text(settings.voiceKeyMode.localizationKey)]
                     ).text(using: localization),
-                    text: localization.text("connection.voice_key_mode.unverified_detail"),
+                    text: localization.brandText("connection.voice_key_mode.unverified_detail"),
                     action: NoticeAction(
                         title: localization.text("connection.voice_key_mode.mismatch.action")
                     ) {
@@ -4080,7 +4169,7 @@ struct SettingsView: View {
                 .foregroundStyle(themePalette.textSecondary)
                 .lineLimit(2)
         }
-        .help(localization.text("connection.voice_fn_tap.hint"))
+        .help(localization.brandText("connection.voice_fn_tap.hint"))
         .opacity(settings.voiceKeyMode == .function ? 1 : 0.55)
         .disabled(settings.voiceKeyMode != .function)
     }
@@ -5897,7 +5986,11 @@ struct SettingsView: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             case .failed(.eventTapUnavailable):
-                Label("shortcut.editor.capture_unavailable", systemImage: "exclamationmark.triangle.fill")
+                Label {
+                    Text(verbatim: localization.brandText("shortcut.editor.capture_unavailable"))
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -6494,7 +6587,7 @@ struct SettingsView: View {
                 performPermissionAction(bluetoothAction) {}
             }
 
-            PopoverRowDivider().padding(.leading, 40)
+            PopoverRowDivider(horizontalInset: 0).padding(.leading, 40)
 
             permissionRow(
                 symbol: "keyboard",
@@ -6508,7 +6601,7 @@ struct SettingsView: View {
                 }
             }
 
-            PopoverRowDivider().padding(.leading, 40)
+            PopoverRowDivider(horizontalInset: 0).padding(.leading, 40)
 
             permissionRow(
                 symbol: "accessibility",
@@ -6524,16 +6617,18 @@ struct SettingsView: View {
 
             if settings.isOnboardingComplete,
                !inputMonitoringGranted || !accessibilityGranted {
-                PopoverRowDivider().padding(.leading, 40)
-                Label("permissions.upgrade_identity_help", systemImage: "arrow.triangle.2.circlepath")
+                PopoverRowDivider(horizontalInset: 0).padding(.leading, 40)
+                Label {
+                    Text(verbatim: localization.brandText("permissions.upgrade_identity_help"))
+                } icon: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
                     .font(.system(size: 12))
                     .foregroundStyle(themePalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 9)
             }
         }
-        .padding(.vertical, 8)
-        .overlay(alignment: .bottom) { PopoverRowDivider() }
     }
 
     private var inlineDiagnosticsSection: some View {
@@ -6575,8 +6670,6 @@ struct SettingsView: View {
             }
             .padding(.top, 2)
         }
-        .padding(.vertical, 10)
-        .overlay(alignment: .bottom) { PopoverRowDivider() }
     }
 
     private var appIconPreferenceRow: some View {
@@ -6661,20 +6754,21 @@ struct SettingsView: View {
                                             .font(.system(size: 16, weight: .bold))
                                             .foregroundColor(palette.textPrimary)
                                         Button(action: revealPrivateEnrollmentIfNeeded) {
-                                            Text("v\(currentVersionWithBuild)")
+                                            let versionPillShape = RoundedRectangle(cornerRadius: 99, style: .circular)
+                                            Text(verbatim: currentMIsayVersionLabel)
                                                 .font(.system(size: 12, weight: .medium))
                                                 .monospacedDigit()
                                                 .foregroundColor(palette.textSecondary)
-                                                .padding(.horizontal, 7)
-                                                .padding(.vertical, 2)
-                                                .background(palette.pillBackground, in: Capsule())
-                                                .overlay(Capsule().strokeBorder(palette.pillBorder, lineWidth: 0.75))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(palette.pillBackground, in: versionPillShape)
+                                                .overlay(versionPillShape.strokeBorder(palette.pillBorder, lineWidth: 1))
                                         }
                                         .buttonStyle(.plain)
                                         if case .available = updateInformation.state {
                                             StatusPill(
                                                 text: localization.text("about.version.available"),
-                                                tint: palette.statusGreen
+                                                tint: palette.toggleAccentDot
                                             )
                                         }
                                     }
@@ -6684,29 +6778,6 @@ struct SettingsView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 12)
-                                Button(action: checkForUpdates) {
-                                    Label(
-                                        "menu.check_for_updates",
-                                        systemImage: "arrow.triangle.2.circlepath"
-                                    )
-                                }
-                                .compatibilityButtonStyle(.standard)
-                                .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(palette.heroUpperBackground)
-
-                            palette.heroDivider
-                                .frame(height: 1)
-
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(model.isConnected ? palette.statusGreen : palette.statusInactive)
-                                    .frame(width: 6, height: 6)
-                                    .accessibilityHidden(true)
-                                updateInformationContent
-                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 if case let .available(update) = updateInformation.state {
                                     Button(action: checkForUpdates) {
                                         Text(String(
@@ -6716,12 +6787,55 @@ struct SettingsView: View {
                                         ))
                                     }
                                     .compatibilityButtonStyle(.prominent)
-                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                } else {
+                                    Button(action: checkForUpdates) {
+                                        Label(
+                                            "menu.check_for_updates",
+                                            systemImage: "arrow.triangle.2.circlepath"
+                                        )
+                                    }
+                                    .compatibilityButtonStyle(.standard)
+                                    .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(palette.heroLowerBackground)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                            .background(palette.heroUpperBackground)
+
+                            palette.heroDivider
+                                .frame(height: 1)
+
+                            if case .idle = updateInformation.state {
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(palette.statusInactive)
+                                        .frame(width: 6, height: 6)
+                                        .accessibilityHidden(true)
+                                    Text("about.version.information_idle")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(palette.textSecondary)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(palette.heroLowerBackground)
+                            } else {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Circle()
+                                        .fill(updateStatusDotColor(palette: palette))
+                                        .frame(width: 6, height: 6)
+                                        .padding(.top, 5)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        updateInformationContent
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(palette.heroLowerBackground)
+                            }
                         }
                         .clipShape(heroShape)
                         .overlay(heroShape.strokeBorder(palette.heroBorder, lineWidth: 1))
@@ -6813,15 +6927,15 @@ struct SettingsView: View {
                     }
 
                     GlassPanel {
-                        VStack(spacing: 0) {
-                    inlinePermissionsSection
+                        inlinePermissionsSection
+                    }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("settings.general.title")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(palette.textMuted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 10)
+                    GlassPanel {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("settings.general.title")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(palette.textMuted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
 
                         if membershipFeature.isEnvironmentSettingsVisible {
                             membershipFeature.serviceEnvironmentSettingsView()
@@ -6857,7 +6971,7 @@ struct SettingsView: View {
                             }
 
                             if let configurationStatus {
-                                PopoverRowDivider()
+                                PopoverRowDivider(horizontalInset: 0)
                                 NoticeInline(
                                     tier: configurationStatus.tier,
                                     title: configurationStatus.message.text(using: localization)
@@ -6865,61 +6979,61 @@ struct SettingsView: View {
                                 .padding(.vertical, 8)
                             }
 
-                            if appIconCatalog.options.count > 1 {
-                                PopoverRowDivider()
+                            if !brand.isMIsay && appIconCatalog.options.count > 1 {
+                                PopoverRowDivider(horizontalInset: 0)
 
                                 appIconPreferenceRow
                             }
 
-                            PopoverRowDivider()
+                            PopoverRowDivider(horizontalInset: 0)
 
-                            HStack(spacing: 20) {
-                                HStack(spacing: 10) {
-                                    SettingsRowIconBadge(systemImage: "menubar.rectangle")
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("about.preferences.show_status_bar_icon")
-                                            .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(palette.textPrimary)
-                                        Text("about.preferences.show_status_bar_icon_help")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(palette.textSecondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    Toggle("", isOn: Binding(
-                                        get: { settings.showStatusBarIcon },
-                                        set: { setStatusBarIconVisible($0) }
-                                    ))
-                                    .labelsHidden()
-                                    .compatibilitySettingsToggleStyle()
+                            HStack(spacing: 12) {
+                                SettingsRowIconBadge(systemImage: "menubar.rectangle")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("about.preferences.show_status_bar_icon")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(palette.textPrimary)
+                                    Text(verbatim: localization.brandText("about.preferences.show_status_bar_icon_help"))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(palette.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                                .frame(maxWidth: .infinity)
-                                HStack(spacing: 10) {
-                                    SettingsRowIconBadge(systemImage: "dock.rectangle")
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("about.preferences.show_dock_icon")
-                                            .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(palette.textPrimary)
-                                        Text("about.preferences.show_dock_icon_help")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(palette.textSecondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    Toggle("about.preferences.show_dock_icon", isOn: Binding(
-                                        get: { settings.showDockIcon },
-                                        set: { setDockIconVisible($0) }
-                                    ))
-                                    .labelsHidden()
-                                    .compatibilitySettingsToggleStyle()
-                                }
-                                .frame(maxWidth: .infinity)
+                                Spacer(minLength: 16)
+                                Toggle("", isOn: Binding(
+                                    get: { settings.showStatusBarIcon },
+                                    set: { setStatusBarIconVisible($0) }
+                                ))
+                                .labelsHidden()
+                                .compatibilitySettingsToggleStyle()
                             }
                             .padding(.vertical, 9)
 
-                            PopoverRowDivider()
+                            PopoverRowDivider(horizontalInset: 0)
 
                             HStack(spacing: 12) {
+                                SettingsRowIconBadge(systemImage: "dock.rectangle")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("about.preferences.show_dock_icon")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(palette.textPrimary)
+                                    Text(verbatim: localization.brandText("about.preferences.show_dock_icon_help"))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(palette.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer(minLength: 16)
+                                Toggle("about.preferences.show_dock_icon", isOn: Binding(
+                                    get: { settings.showDockIcon },
+                                    set: { setDockIconVisible($0) }
+                                ))
+                                .labelsHidden()
+                                .compatibilitySettingsToggleStyle()
+                            }
+                            .padding(.vertical, 9)
+
+                            PopoverRowDivider(horizontalInset: 0)
+
+                            HStack(alignment: .top, spacing: 12) {
                                 SettingsRowIconBadge(systemImage: "power")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("settings.general.launch_behavior")
@@ -6930,39 +7044,33 @@ struct SettingsView: View {
                                         .foregroundStyle(palette.textSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
-                                Spacer(minLength: 12)
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .trailing, spacing: 4) {
+                                Spacer(minLength: 16)
+                                VStack(alignment: .trailing, spacing: 8) {
+                                    Toggle(isOn: Binding(
+                                        get: { loginItemService.isEnabled },
+                                        set: { loginItemService.setEnabled($0) }
+                                    )) {
                                         Text("about.preferences.launch_at_login")
-                                            .font(.system(size: 12, weight: .medium))
+                                            .font(.system(size: 12))
                                             .foregroundStyle(palette.textSecondary)
-                                        Toggle("", isOn: Binding(
-                                            get: { loginItemService.isEnabled },
-                                            set: { loginItemService.setEnabled($0) }
-                                        ))
-                                        .labelsHidden()
-                                        .compatibilitySettingsToggleStyle()
                                     }
+                                    .compatibilitySettingsToggleStyle(showsLabel: true)
 
-                                    palette.rowDivider
-                                        .frame(width: 1, height: 34)
-
-                                    VStack(alignment: .trailing, spacing: 4) {
+                                    Toggle(isOn: $settings.openMainWindowAtLaunch) {
                                         Text("about.preferences.open_main_window_at_launch")
-                                            .font(.system(size: 12, weight: .medium))
+                                            .font(.system(size: 12))
                                             .foregroundStyle(palette.textSecondary)
-                                        Toggle("", isOn: $settings.openMainWindowAtLaunch)
-                                            .labelsHidden()
-                                            .compatibilitySettingsToggleStyle()
                                     }
+                                    .compatibilitySettingsToggleStyle(showsLabel: true)
                                 }
+                                .fixedSize()
                             }
                             .padding(.vertical, 9)
 
                             if loginItemService.requiresApproval {
-                                Text("about.preferences.launch_at_login_requires_approval")
+                                Text(verbatim: localization.brandText("about.preferences.launch_at_login_requires_approval"))
                                     .font(.system(size: 12))
-                                    .foregroundStyle(palette.statusAmber)
+                                    .foregroundStyle(palette.statusAmberText)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .trailing)
                                     .padding(.bottom, 8)
@@ -6981,9 +7089,9 @@ struct SettingsView: View {
                                     .padding(.bottom, 8)
                             }
 
-                            PopoverRowDivider()
+                            PopoverRowDivider(horizontalInset: 0)
 
-                            HStack(spacing: 12) {
+                            HStack(alignment: .top, spacing: 12) {
                                 SettingsRowIconBadge(systemImage: "bell")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(localization.text(
@@ -6998,28 +7106,31 @@ struct SettingsView: View {
                                         .foregroundStyle(palette.textSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
-                                Spacer(minLength: 12)
-                                Toggle(isOn: hideAllActionFeedback) {
-                                    Text(localization.text(
-                                        "settings.general.hide_all_action_feedback"
-                                    ))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(palette.textSecondary)
+                                Spacer(minLength: 16)
+                                VStack(alignment: .trailing, spacing: 8) {
+                                    Toggle(isOn: hideAllActionFeedback) {
+                                        Text(localization.text(
+                                            "settings.general.hide_all_action_feedback"
+                                        ))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(palette.textSecondary)
+                                    }
+                                    .compatibilitySettingsToggleStyle(showsLabel: true)
+                                    Toggle(isOn: hideActionSuccessFeedback) {
+                                        Text(localization.text(
+                                            "settings.general.hide_action_success_feedback"
+                                        ))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(palette.textSecondary)
+                                    }
+                                    .compatibilitySettingsToggleStyle(showsLabel: true)
+                                    .disabled(!settings.showActionFeedback)
                                 }
-                                .compatibilitySettingsToggleStyle(showsLabel: true)
-                                Toggle(isOn: hideActionSuccessFeedback) {
-                                    Text(localization.text(
-                                        "settings.general.hide_action_success_feedback"
-                                    ))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(palette.textSecondary)
-                                }
-                                .compatibilitySettingsToggleStyle(showsLabel: true)
-                                .disabled(!settings.showActionFeedback)
+                                .fixedSize()
                             }
                             .padding(.vertical, 9)
 
-                            PopoverRowDivider()
+                            PopoverRowDivider(horizontalInset: 0)
 
                             HStack(spacing: 12) {
                                 if brand.isMIsay {
@@ -7049,11 +7160,20 @@ struct SettingsView: View {
                                 .labelsHidden()
                                 .pickerStyle(.segmented)
                                 .frame(width: 300)
+                                .padding(2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(palette.pillBackground)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(palette.pillBorder, lineWidth: 0.75)
+                                )
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 9)
 
-                            PopoverRowDivider()
+                            PopoverRowDivider(horizontalInset: 0)
 
                             HStack(spacing: 12) {
                                 SettingsRowIconBadge(systemImage: "arrow.counterclockwise.circle")
@@ -7100,23 +7220,28 @@ struct SettingsView: View {
                             }
                             }
                         }
+                        }
                     }
-                    .padding(.vertical, 12)
-                    .overlay(alignment: .bottom) { Divider() }
 
                     if privateFeature.shouldShowEnrollment {
-                        privateFeature.enrollmentView()
+                        GlassPanel {
+                            privateFeature.enrollmentView()
+                        }
                     }
 
                     if macroFeature.shouldShowEnrollment {
-                        macroFeature.enrollmentView()
+                        GlassPanel {
+                            macroFeature.enrollmentView()
+                        }
                     }
 
-                    inlineDiagnosticsSection
+                    GlassPanel {
+                        inlineDiagnosticsSection
+                    }
 
                     if !brand.isMIsay {
-                        settingsSupportSection
-                    }
+                        GlassPanel {
+                            settingsSupportSection
                         }
                     }
                 }
@@ -7267,11 +7392,11 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(Array(update.releaseNotes.enumerated()), id: \.offset) { index, note in
-                    HStack(alignment: .top, spacing: 6) {
-                        Text("\(index + 1)")
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(index + 1).")
                             .font(.system(size: 12, weight: .medium))
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .frame(width: 18, alignment: .trailing)
                         Text(note)
                             .font(.system(size: 12))
                             .fixedSize(horizontal: false, vertical: true)
@@ -7285,6 +7410,27 @@ struct SettingsView: View {
         Bundle.main.object(
             forInfoDictionaryKey: "CFBundleShortVersionString"
         ) as? String ?? localization.text("common.value.unknown")
+    }
+
+    private func updateStatusDotColor(palette: PopoverPalette) -> Color {
+        switch updateInformation.state {
+        case .available:
+            return palette.toggleAccentDot
+        case .upToDate:
+            return palette.statusGreen
+        case .unavailable:
+            return palette.statusAmber
+        case .idle, .checking:
+            return palette.statusInactive
+        }
+    }
+
+    private var currentMIsayVersionLabel: String {
+        guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              !build.isEmpty else {
+            return "v\(currentVersion)"
+        }
+        return "v\(currentVersion) (Build \(build))"
     }
 
     private var currentVersionWithBuild: String {
@@ -7662,9 +7808,25 @@ struct SettingsView: View {
             SettingsRowIconBadge(systemImage: symbol)
 
             VStack(alignment: .leading, spacing: 2.5) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(state.tint)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(state.title(using: localization))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(
+                                state == .pending
+                                    ? palette.statusAmberText
+                                    : palette.textSecondary
+                            )
+                    }
+                    .fixedSize()
+                }
                 Text(detail)
                     .font(.system(size: 12))
                     .foregroundStyle(palette.textSecondary)
@@ -7672,15 +7834,6 @@ struct SettingsView: View {
             }
 
             Spacer(minLength: 14)
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(state.tint)
-                    .frame(width: 7, height: 7)
-                Text(state.title(using: localization))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.textSecondary)
-            }
-            .frame(width: 76, alignment: .leading)
             HStack(spacing: 7) {
                 Button(actionTitle, action: action)
                     .compatibilityButtonStyle(.standard)
@@ -8673,17 +8826,18 @@ private struct StatusPill: View {
     let tint: Color
 
     var body: some View {
+        let pillShape = RoundedRectangle(cornerRadius: 99, style: .circular)
         Text(text)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(tint)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(
-                Capsule()
+                pillShape
                     .fill(tint.opacity(colorScheme == .dark ? 0.18 : 0.12))
             )
             .overlay(
-                Capsule()
+                pillShape
                     .strokeBorder(tint.opacity(colorScheme == .dark ? 0.42 : 0.30), lineWidth: 1)
             )
     }

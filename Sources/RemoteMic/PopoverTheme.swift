@@ -10,10 +10,10 @@ enum PopoverMetrics {
     static let pinstripeWidth: CGFloat = 1
     static let micBadgeSize: CGFloat = 44
     static let micBadgeStatusDotSize: CGFloat = 10
-    static let toggleWidth: CGFloat = 42
-    static let toggleHeight: CGFloat = 24
-    static let toggleThumbSize: CGFloat = 18
-    static let toggleDotSize: CGFloat = 5
+    static let toggleWidth: CGFloat = 38
+    static let toggleHeight: CGFloat = 22
+    static let toggleThumbSize: CGFloat = 16
+    static let toggleDotSize: CGFloat = 4.5
     static let rowIconColumnWidth: CGFloat = 22
     static let pillMinHeight: CGFloat = 26
     static let overflowButtonWidth: CGFloat = 30
@@ -34,7 +34,10 @@ struct PopoverPalette {
     let heroDivider: Color
     let heroBorder: Color
     let micBadgeBackground: Color
+    let micBadgeBorder: Color
     let micBadgeActiveBackground: Color
+    let micBadgeWarningBackground: Color
+    let micBadgeWarningBorder: Color
     let micBadgeForeground: Color
 
     let cardBackground: Color
@@ -59,15 +62,25 @@ struct PopoverPalette {
 
     let statusGreen: Color
     let statusAmber: Color
+    let statusAmberText: Color
     let statusRed: Color
     let statusInactive: Color
 
+    let warningBannerSurface: Color
+    let warningActionFill: Color
+    let warningActionHoverFill: Color
+    let warningActionBorder: Color
+    let warningActionText: Color
+
     let toggleTrackOn: Color
+    let toggleTrackOnBorder: Color
     let toggleTrackOff: Color
     let toggleTrackBorder: Color
     let toggleAccentDot: Color
+    let toggleTrackIndicatorDot: Color
     let toggleThumbOn: Color
     let toggleThumbOff: Color
+    let toggleThumbBorder: Color
     let toggleThumbShadow: Color
 
     let remoteIconBody: Color
@@ -86,8 +99,11 @@ struct PopoverPalette {
             heroLowerBackground = Color(popoverHex: 0x1A1B1E)
             heroDivider = Color(popoverHex: 0x2A2C32)
             heroBorder = Color(popoverHex: 0x2C2E34)
-            micBadgeBackground = Color(popoverHex: 0x2A2D32)
+            micBadgeBackground = Color(popoverHex: 0x353944)
+            micBadgeBorder = Color(popoverHex: 0x4E5463)
             micBadgeActiveBackground = Color(popoverHex: 0xE8554A)
+            micBadgeWarningBackground = Color(popoverHex: 0xF5A524).opacity(0.18)
+            micBadgeWarningBorder = Color(popoverHex: 0xF5A524).opacity(0.55)
             micBadgeForeground = Color(popoverHex: 0xF3F4F6)
 
             cardBackground = Color(popoverHex: 0x25282D)
@@ -112,16 +128,26 @@ struct PopoverPalette {
 
             statusGreen = Color(popoverHex: 0x3EBF74)
             statusAmber = Color(popoverHex: 0xF5A524)
+            statusAmberText = Color(popoverHex: 0xF7B84E)
             statusRed = Color(popoverHex: 0xE8554A)
             statusInactive = Color(popoverHex: 0x636770)
 
-            toggleTrackOn = Color(popoverHex: 0x1A1B1E)
-            toggleTrackOff = Color(popoverHex: 0x17181B)
-            toggleTrackBorder = Color(popoverHex: 0x2E3036)
+            warningBannerSurface = Color(popoverHex: 0x2A2419)
+            warningActionFill = Color(popoverHex: 0x31343C)
+            warningActionHoverFill = Color(popoverHex: 0x3B3F49)
+            warningActionBorder = Color(popoverHex: 0x4F5462)
+            warningActionText = Color(popoverHex: 0xF3F4F6)
+
+            toggleTrackOn = Color(popoverHex: 0x356EE8)
+            toggleTrackOnBorder = Color(popoverHex: 0x5B8DF7).opacity(0.55)
+            toggleTrackOff = Color(popoverHex: 0x3B3F48)
+            toggleTrackBorder = Color(popoverHex: 0x525763)
             toggleAccentDot = Color(popoverHex: 0x6A96FF)
-            toggleThumbOn = Color(popoverHex: 0x484B51)
-            toggleThumbOff = Color(popoverHex: 0x363940)
-            toggleThumbShadow = Color.black.opacity(0.35)
+            toggleTrackIndicatorDot = Color.white
+            toggleThumbOn = Color(popoverHex: 0xFFFFFF)
+            toggleThumbOff = Color(popoverHex: 0xECEEF2)
+            toggleThumbBorder = Color.white.opacity(0.18)
+            toggleThumbShadow = Color.black.opacity(0.42)
 
             remoteIconBody = Color(popoverHex: 0xF1F1EF)
             remoteIconCutout = Color(popoverHex: 0x24262B)
@@ -137,7 +163,10 @@ struct PopoverPalette {
             heroDivider = Color(popoverHex: 0xE4E4E1)
             heroBorder = Color(popoverHex: 0xE4E4E1)
             micBadgeBackground = Color(popoverHex: 0x292C31)
+            micBadgeBorder = Color.black.opacity(0.08)
             micBadgeActiveBackground = Color(popoverHex: 0xE8554A)
+            micBadgeWarningBackground = Color(popoverHex: 0xD97706).opacity(0.13)
+            micBadgeWarningBorder = Color(popoverHex: 0xD97706).opacity(0.45)
             micBadgeForeground = Color(popoverHex: 0xFFFFFF)
 
             cardBackground = Color(popoverHex: 0xFFFFFF)
@@ -162,16 +191,26 @@ struct PopoverPalette {
 
             statusGreen = Color(popoverHex: 0x3EBF74)
             statusAmber = Color(popoverHex: 0xD97706)
+            statusAmberText = Color(popoverHex: 0x944A00)
             statusRed = Color(popoverHex: 0xE8554A)
             statusInactive = Color(popoverHex: 0x9CA0A8)
 
-            toggleTrackOn = Color(popoverHex: 0xF3F3F1)
-            toggleTrackOff = Color(popoverHex: 0xE8E8E5)
-            toggleTrackBorder = Color(popoverHex: 0xE3E3E0)
-            toggleAccentDot = Color(popoverHex: 0x4C82FB)
+            warningBannerSurface = Color(popoverHex: 0xFBF4E8)
+            warningActionFill = Color(popoverHex: 0xFFFFFF)
+            warningActionHoverFill = Color(popoverHex: 0xF5F4F0)
+            warningActionBorder = Color(popoverHex: 0xD8C6AB)
+            warningActionText = Color(popoverHex: 0x1F2227)
+
+            toggleTrackOn = Color(popoverHex: 0x2F6BF2)
+            toggleTrackOnBorder = Color(popoverHex: 0x2256CE)
+            toggleTrackOff = Color(popoverHex: 0xD6D6D1)
+            toggleTrackBorder = Color(popoverHex: 0xC1C1BB)
+            toggleAccentDot = Color(popoverHex: 0x2F6BF2)
+            toggleTrackIndicatorDot = Color.white
             toggleThumbOn = Color(popoverHex: 0xFFFFFF)
             toggleThumbOff = Color(popoverHex: 0xFFFFFF)
-            toggleThumbShadow = Color.black.opacity(0.15)
+            toggleThumbBorder = Color.black.opacity(0.08)
+            toggleThumbShadow = Color.black.opacity(0.18)
 
             remoteIconBody = Color(popoverHex: 0x292C31)
             remoteIconCutout = Color(popoverHex: 0xFFFFFF)
@@ -269,10 +308,14 @@ private struct PopoverIndicatorToggleBody: View {
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
         let isOn = configuration.isOn
-        let thumbOffset: CGFloat = isOn ? 9 : -9
+        let thumbOffset: CGFloat = isOn ? 8 : -8
+        let trackShape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.toggleHeight / 2,
+            style: .circular
+        )
         let transitionAnimation: Animation? = reduceMotion
             ? nil
-            : .spring(response: 0.22, dampingFraction: 0.82)
+            : .easeOut(duration: 0.20)
 
         let toggleControl = Button {
             if let transitionAnimation {
@@ -284,39 +327,40 @@ private struct PopoverIndicatorToggleBody: View {
             }
         } label: {
             ZStack {
-                Capsule()
+                trackShape
                     .fill(isOn ? palette.toggleTrackOn : palette.toggleTrackOff)
-                Capsule()
-                    .strokeBorder(palette.toggleTrackBorder, lineWidth: 1)
+                trackShape
+                    .strokeBorder(
+                        isOn ? palette.toggleTrackOnBorder : palette.toggleTrackBorder,
+                        lineWidth: 1
+                    )
 
                 Circle()
-                    .fill(palette.toggleAccentDot)
+                    .fill(palette.toggleTrackIndicatorDot)
                     .frame(
                         width: PopoverMetrics.toggleDotSize,
                         height: PopoverMetrics.toggleDotSize
                     )
-                    .offset(x: -9)
+                    .offset(x: -8)
                     .opacity(isOn ? 1.0 : 0.0)
-                    .scaleEffect(isOn ? 1.0 : 0.35)
+                    .scaleEffect(isOn ? 1.0 : 0.45)
 
                 Circle()
                     .fill(isOn ? palette.toggleThumbOn : palette.toggleThumbOff)
                     .overlay(
                         Circle()
-                            .strokeBorder(
-                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.6),
-                                lineWidth: 0.5
-                            )
+                            .strokeBorder(palette.toggleThumbBorder, lineWidth: 0.5)
                     )
                     .frame(
                         width: PopoverMetrics.toggleThumbSize,
                         height: PopoverMetrics.toggleThumbSize
                     )
-                    .shadow(color: palette.toggleThumbShadow, radius: 1.5, x: 0, y: 1)
+                    .shadow(color: palette.toggleThumbShadow, radius: 1.25, x: 0, y: 0.75)
                     .offset(x: thumbOffset)
             }
             .frame(width: PopoverMetrics.toggleWidth, height: PopoverMetrics.toggleHeight)
-            .contentShape(Capsule())
+            .padding(2)
+            .contentShape(trackShape)
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1.0 : 0.45)
@@ -591,12 +635,13 @@ struct PopoverGroupedCard<Content: View>: View {
 
 struct PopoverRowDivider: View {
     @Environment(\.colorScheme) private var colorScheme
+    var horizontalInset: CGFloat = 12
 
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
         palette.rowDivider
             .frame(height: 1)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, horizontalInset)
     }
 }
 
@@ -766,8 +811,13 @@ private struct PopoverIconButtonBody: View {
 }
 
 struct PopoverFooterActionButtonStyle: ButtonStyle {
+    var isEmphasized: Bool = false
+
     func makeBody(configuration: Configuration) -> some View {
-        PopoverFooterActionButtonBody(configuration: configuration)
+        PopoverFooterActionButtonBody(
+            configuration: configuration,
+            isEmphasized: isEmphasized
+        )
     }
 }
 
@@ -777,6 +827,7 @@ private struct PopoverFooterActionButtonBody: View {
     @State private var isHovering = false
 
     let configuration: ButtonStyleConfiguration
+    let isEmphasized: Bool
 
     var body: some View {
         let palette = PopoverPalette(colorScheme: colorScheme)
@@ -785,17 +836,29 @@ private struct PopoverFooterActionButtonBody: View {
             style: .continuous
         )
         let isHighlighted = isEnabled && (configuration.isPressed || isHovering)
+        let backgroundColor: Color = {
+            if isHighlighted {
+                return palette.pillHoverBackground
+            }
+            return isEmphasized ? palette.pillBackground : palette.pillBackground.opacity(0.6)
+        }()
+        let borderColor: Color = {
+            if isHighlighted {
+                return palette.pillBorder
+            }
+            return isEmphasized ? palette.pillBorder : palette.pillBorder.opacity(0.75)
+        }()
+        let foregroundColor: Color = (isHighlighted || isEmphasized)
+            ? palette.textPrimary
+            : palette.textSecondary
 
         configuration.label
-            .foregroundColor(isHighlighted ? palette.textPrimary : palette.textSecondary)
+            .foregroundColor(foregroundColor)
             .padding(.vertical, 4)
-            .padding(.horizontal, 7)
-            .background(shape.fill(isHighlighted ? palette.pillHoverBackground : Color.clear))
+            .padding(.horizontal, 8)
+            .background(shape.fill(backgroundColor))
             .overlay(
-                shape.strokeBorder(
-                    isHighlighted ? palette.pillBorder.opacity(0.85) : Color.clear,
-                    lineWidth: 1
-                )
+                shape.strokeBorder(borderColor, lineWidth: 1)
             )
             .contentShape(shape)
             .opacity(isEnabled ? 1.0 : 0.45)
@@ -827,6 +890,51 @@ struct PopoverOverflowPillLabel: View {
             .contentShape(shape)
             .onHover { hovering in
                 isHovering = hovering
+            }
+    }
+}
+
+struct PopoverHardwareActionPillStyle: ButtonStyle {
+    var horizontalPadding: CGFloat = 9
+    var minHeight: CGFloat = 23
+
+    func makeBody(configuration: Configuration) -> some View {
+        PopoverHardwareActionPillBody(
+            configuration: configuration,
+            horizontalPadding: horizontalPadding,
+            minHeight: minHeight
+        )
+    }
+}
+
+private struct PopoverHardwareActionPillBody: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    let configuration: ButtonStyleConfiguration
+    let horizontalPadding: CGFloat
+    let minHeight: CGFloat
+
+    var body: some View {
+        let palette = PopoverPalette(colorScheme: colorScheme)
+        let shape = RoundedRectangle(
+            cornerRadius: PopoverMetrics.pillCornerRadius,
+            style: .continuous
+        )
+        let isActive = isEnabled && (configuration.isPressed || isHovering)
+
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(palette.warningActionText)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minHeight: minHeight)
+            .background(shape.fill(isActive ? palette.warningActionHoverFill : palette.warningActionFill))
+            .overlay(shape.strokeBorder(palette.warningActionBorder, lineWidth: 1))
+            .contentShape(shape)
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .onHover { hovering in
+                isHovering = isEnabled && hovering
             }
     }
 }
@@ -872,10 +980,10 @@ private struct PopoverSettingsButtonBody: View {
 
     private var fontSize: CGFloat {
         switch controlSize {
-        case .mini: return 11
+        case .mini: return 12
         case .small: return 12
         case .large: return 14
-        default: return 12.5
+        default: return 13
         }
     }
 

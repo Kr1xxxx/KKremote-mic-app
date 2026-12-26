@@ -129,20 +129,19 @@ struct RemoteControlPopoverView: View {
                         .truncationMode(.tail)
 
                     if viewModel.showBatteryBadge {
-                        Text("·")
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(palette.textMuted)
+                        HStack(spacing: 4) {
+                            Image(systemName: batterySymbolName)
+                                .font(.system(size: 11, weight: .regular))
+                                .foregroundColor(batteryTintColor(palette: palette))
 
-                        Image(systemName: batterySymbolName)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(batteryTintColor(palette: palette))
-
-                        if let batteryLevel = viewModel.batteryLevel {
-                            Text("\(batteryLevel)%")
-                                .font(.system(size: 12, weight: .regular))
-                                .monospacedDigit()
-                                .foregroundColor(palette.textSecondary)
+                            if let batteryLevel = viewModel.batteryLevel {
+                                Text("\(batteryLevel)%")
+                                    .font(.system(size: 12, weight: .regular))
+                                    .monospacedDigit()
+                                    .foregroundColor(palette.textSecondary)
+                            }
                         }
+                        .padding(.leading, 4)
                     }
                 }
             }
@@ -150,10 +149,10 @@ struct RemoteControlPopoverView: View {
             Spacer(minLength: 6)
 
             Button(action: onToggleDetach) {
-                Image(systemName: "rectangle.on.rectangle")
+                Image(systemName: viewModel.isDetached ? "pip.exit" : "pip.enter")
                     .font(.system(size: 13, weight: .medium))
             }
-            .buttonStyle(PopoverIconButtonStyle(isActive: viewModel.isDetached))
+            .buttonStyle(PopoverIconButtonStyle(isActive: false))
             .help(
                 localization.text(
                     viewModel.isDetached
@@ -190,6 +189,9 @@ struct RemoteControlPopoverView: View {
             style: .continuous
         )
 
+        let isMissingMic = viewModel.isMasterControlEnabled && viewModel.virtualMicBadgeState == .missing
+        let showsMissingMicHeroGlyph = !viewModel.isStreaming && isMissingMic
+
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 ZStack {
@@ -211,7 +213,20 @@ struct RemoteControlPopoverView: View {
                         .fill(
                             viewModel.isStreaming
                                 ? palette.micBadgeActiveBackground
-                                : palette.micBadgeBackground
+                                : (showsMissingMicHeroGlyph
+                                    ? palette.micBadgeWarningBackground
+                                    : palette.micBadgeBackground)
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    viewModel.isStreaming
+                                        ? Color.clear
+                                        : (showsMissingMicHeroGlyph
+                                            ? palette.micBadgeWarningBorder
+                                            : palette.micBadgeBorder),
+                                    lineWidth: 1
+                                )
                         )
                         .frame(
                             width: PopoverMetrics.micBadgeSize,
@@ -228,16 +243,18 @@ struct RemoteControlPopoverView: View {
                             y: 2
                         )
 
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(palette.micBadgeForeground)
+                    Image(systemName: showsMissingMicHeroGlyph ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(
+                            showsMissingMicHeroGlyph ? palette.statusAmber : palette.micBadgeForeground
+                        )
                 }
                 .frame(
                     width: PopoverMetrics.micBadgeSize,
                     height: PopoverMetrics.micBadgeSize
                 )
                 .animation(
-                    reduceMotion ? nil : .easeInOut(duration: 0.18),
+                    reduceMotion ? nil : .easeOut(duration: 0.20),
                     value: viewModel.isStreaming
                 )
                 .overlay(alignment: .topTrailing) {
@@ -249,9 +266,9 @@ struct RemoteControlPopoverView: View {
                         )
                         .overlay(
                             Circle()
-                                .stroke(palette.heroUpperBackground, lineWidth: 2)
+                                .stroke(palette.heroUpperBackground, lineWidth: 2.25)
                         )
-                        .offset(x: 1, y: -1)
+                        .offset(x: 2, y: -2)
                 }
                 .accessibilityHidden(true)
 
@@ -262,24 +279,11 @@ struct RemoteControlPopoverView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
 
-                    if viewModel.isMasterControlEnabled && viewModel.virtualMicBadgeState == .missing {
-                        Button(action: actions.openDoubaoSetup) {
-                            Text(heroSubtitleText)
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundColor(palette.statusAmber)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Text(heroSubtitleText)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(palette.textSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
+                    Text(heroSubtitleText)
+                        .font(.system(size: 12, weight: isMissingMic ? .medium : .regular))
+                        .foregroundColor(isMissingMic ? palette.statusAmberText : palette.textSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
 
                 Spacer(minLength: 0)
@@ -287,6 +291,73 @@ struct RemoteControlPopoverView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
             .background(palette.heroUpperBackground)
+
+            if isMissingMic {
+                palette.heroDivider
+                    .frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(palette.statusAmber)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+
+                    Text(localization.text("popover.hero.install_mic_banner"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(palette.statusAmberText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 6)
+
+                    Button(action: actions.openDoubaoSetup) {
+                        Text(localization.text("popover.hero.install_mic_action"))
+                    }
+                    .buttonStyle(PopoverHardwareActionPillStyle())
+                    .fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(palette.warningBannerSurface)
+            } else if viewModel.isSystemDefaultInputMismatched,
+                      let currentInputName = viewModel.systemDefaultInputName {
+                palette.heroDivider
+                    .frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(palette.statusAmber)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+
+                    Text(
+                        LocalizedMessage(
+                            "popover.hero.default_input_mismatch",
+                            arguments: [currentInputName]
+                        ).text(using: localization)
+                    )
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(palette.statusAmberText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                    Spacer(minLength: 6)
+
+                    Button(action: actions.switchDefaultInputToVirtualMic) {
+                        Text(
+                            LocalizedMessage(
+                                "popover.hero.switch_to_virtual_mic",
+                                arguments: [viewModel.virtualMicName]
+                            ).text(using: localization)
+                        )
+                    }
+                    .buttonStyle(PopoverHardwareActionPillStyle())
+                    .fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(palette.warningBannerSurface)
+            }
 
             palette.heroDivider
                 .frame(height: 1)
@@ -304,16 +375,11 @@ struct RemoteControlPopoverView: View {
 
                 Spacer(minLength: 8)
 
-                Text(
-                    LocalizedMessage(
-                        "popover.hero.mic_rate",
-                        arguments: [viewModel.sampleRateLabel]
-                    ).text(using: localization)
-                )
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundColor(palette.textMuted)
-                .lineLimit(1)
+                Text(heroSampleRateTelemetryText)
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundColor(palette.textMuted)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -338,12 +404,26 @@ struct RemoteControlPopoverView: View {
             case .ready:
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(palette.statusGreen)
+                        .fill(
+                            viewModel.isSystemDefaultInputMismatched
+                                ? palette.statusAmber
+                                : palette.statusGreen
+                        )
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
-                    Text(localization.text("popover.badge.virtual_mic_ready"))
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundColor(palette.textMuted)
+                    Text(
+                        localization.text(
+                            viewModel.isSystemDefaultInputMismatched
+                                ? "popover.badge.virtual_mic_mismatch"
+                                : "popover.badge.virtual_mic_ready"
+                        )
+                    )
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundColor(
+                        viewModel.isSystemDefaultInputMismatched
+                            ? palette.statusAmberText
+                            : palette.textMuted
+                    )
                 }
             case .paused:
                 HStack(spacing: 5) {
@@ -356,20 +436,15 @@ struct RemoteControlPopoverView: View {
                         .foregroundColor(palette.textMuted)
                 }
             case .missing:
-                Button(action: actions.openDoubaoSetup) {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(palette.statusAmber)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                        Text(localization.text("popover.badge.virtual_mic_missing"))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(palette.statusAmber)
-                    }
-                    .padding(.vertical, 1)
-                    .contentShape(Rectangle())
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(palette.statusAmber)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(localization.text("popover.badge.virtual_mic_missing"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(palette.statusAmberText)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -378,12 +453,14 @@ struct RemoteControlPopoverView: View {
         PopoverGroupedCard {
             // Row 1: Hold voice button to stream audio
             HStack(spacing: 8) {
-                Image(systemName: "mic.fill")
+                Image(systemName: viewModel.virtualMicBadgeState == .missing && viewModel.isVoiceAudioRoutingEnabled ? "mic.slash.fill" : "mic.fill")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(
-                        viewModel.isVoiceAudioRoutingEnabled
+                        viewModel.isStreaming
                             ? palette.statusRed
-                            : palette.iconSecondary
+                            : (viewModel.isVoiceAudioRoutingEnabled && viewModel.virtualMicBadgeState == .missing
+                                ? palette.statusAmber
+                                : palette.iconSecondary)
                     )
                     .frame(width: PopoverMetrics.rowIconColumnWidth)
 
@@ -408,6 +485,7 @@ struct RemoteControlPopoverView: View {
                 )
                 .labelsHidden()
                 .toggleStyle(PopoverIndicatorToggleStyle())
+                .opacity(viewModel.virtualMicBadgeState == .missing ? 0.45 : 1.0)
                 .accessibilityLabel(localization.text("popover.voice.audio_routing.title"))
             }
             .padding(.horizontal, 12)
@@ -539,8 +617,8 @@ struct RemoteControlPopoverView: View {
                 }
                 .buttonStyle(.plain)
 
-                Text("·")
-                    .font(.system(size: 12, weight: .regular))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(palette.textMuted)
 
                 Text(localization.text("popover.button.dpad"))
@@ -645,17 +723,33 @@ struct RemoteControlPopoverView: View {
 
                         Spacer(minLength: 8)
 
-                        Text(dPadSummaryText)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(palette.textMuted)
-                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(dPadSummaryText)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(palette.textPrimary)
+                                .lineLimit(1)
 
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(palette.textMuted)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(palette.textMuted)
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: PopoverMetrics.pillMinHeight)
+                        .background(
+                            RoundedRectangle(
+                                cornerRadius: PopoverMetrics.pillCornerRadius,
+                                style: .continuous
+                            ).fill(palette.pillBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(
+                                cornerRadius: PopoverMetrics.pillCornerRadius,
+                                style: .continuous
+                            ).strokeBorder(palette.pillBorder, lineWidth: 1)
+                        )
                     }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 9)
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
                 }
@@ -817,7 +911,11 @@ struct RemoteControlPopoverView: View {
                     .font(.system(size: 12, weight: .medium))
                 }
             }
-            .buttonStyle(PopoverFooterActionButtonStyle())
+            .buttonStyle(
+                PopoverFooterActionButtonStyle(
+                    isEmphasized: viewModel.headerConnectionState == .disconnected
+                )
+            )
 
             Spacer(minLength: 8)
 
@@ -1075,8 +1173,11 @@ struct RemoteControlPopoverView: View {
         if viewModel.isStreaming {
             return palette.statusRed
         }
+        if viewModel.virtualMicBadgeState == .missing {
+            return palette.statusAmber
+        }
         if viewModel.isConnected || viewModel.isMacMicrophoneEnabled {
-            return viewModel.virtualMicBadgeState == .missing
+            return viewModel.isSystemDefaultInputMismatched
                 ? palette.statusAmber
                 : palette.statusGreen
         }
@@ -1119,7 +1220,10 @@ struct RemoteControlPopoverView: View {
         if viewModel.isStreaming {
             return palette.statusRed
         }
-        if viewModel.lastButtonLiveEvent != nil || viewModel.isConnected {
+        if viewModel.virtualMicBadgeState == .missing {
+            return palette.statusAmber
+        }
+        if viewModel.lastButtonLiveEvent != nil {
             return palette.statusGreen
         }
         return palette.statusInactive
@@ -1136,11 +1240,24 @@ struct RemoteControlPopoverView: View {
                 : "popover.hero.event.released"
             return LocalizedMessage(key, arguments: [name]).text(using: localization)
         }
+        if viewModel.isMasterControlEnabled && viewModel.virtualMicBadgeState == .missing {
+            return localization.text("popover.hero.event.missing_mic")
+        }
         return localization.text("popover.hero.event.waiting")
     }
 
+    private var heroSampleRateTelemetryText: String {
+        if viewModel.hasLiveSampleRate {
+            return LocalizedMessage(
+                "popover.hero.mic_rate",
+                arguments: [viewModel.sampleRateLabel]
+            ).text(using: localization)
+        }
+        return localization.text("popover.hero.mic_rate_standby")
+    }
+
     private var audioRoutingSubtitleText: String {
-        let key = viewModel.hasCompatibleVirtualMic || viewModel.isVirtualMicReady
+        let key = viewModel.virtualMicBadgeState != .missing
             ? "popover.voice.audio_routing.subtitle"
             : "popover.voice.audio_routing.subtitle_missing"
         return LocalizedMessage(key, arguments: [viewModel.virtualMicName])
