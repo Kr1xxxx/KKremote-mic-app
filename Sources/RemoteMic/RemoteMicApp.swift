@@ -812,6 +812,9 @@ private final class RemoteMicAppDelegate: NSObject, NSApplicationDelegate, NSMen
                 self.popoverController?.closePopoverIfShown(reason: "doubao_setup")
                 self.model.openDoubaoDriverInstructions(using: self.localization)
             },
+            switchDefaultInputToVirtualMic: { [weak self] in
+                self?.model.switchDefaultInputToSelectedVirtualMic()
+            },
             refreshAudioDevices: { [weak self] in
                 self?.model.refreshAudioDevices()
             },

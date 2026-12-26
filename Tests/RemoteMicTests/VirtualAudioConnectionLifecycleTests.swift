@@ -1615,7 +1615,67 @@ struct VirtualAudioConnectionLifecycleTests {
         #expect(modelSource.contains("VirtualAudioRecoveryPolicy.shouldIgnoreHealthyHardwareChange("))
         #expect(modelSource.contains("VirtualAudioRecoveryPolicy.debounceDelay("))
         #expect(modelSource.contains("pendingAudioConfigurationCompletions"))
+        #expect(modelSource.contains("AudioConfigurationCoalescingPolicy.shouldCoalesce("))
+        #expect(modelSource.contains("VirtualAudioRecoveryPolicy.includesDefaultInputProperty("))
         #expect(modelSource.contains("source: \"voice_fn_tap\",\n                    operationID: operationID,\n                    maximumDelay: nil"))
         #expect(modelSource.contains("chromecastVoiceActive || chromecastVoiceStopping || pendingChromecastVoiceStart"))
+    }
+
+    @Test func combinedHALNotificationsStillTriggerDefaultInputTracking() {
+        #expect(VirtualAudioRecoveryPolicy.includesDefaultInputProperty("properties=default_input"))
+        #expect(VirtualAudioRecoveryPolicy.includesDefaultInputProperty("properties=devices,default_input,default_output"))
+        #expect(!VirtualAudioRecoveryPolicy.includesDefaultInputProperty("properties=devices,default_output"))
+        #expect(VirtualAudioRecoveryPolicy.isOnlyDefaultInputProperty("properties=default_input"))
+        #expect(!VirtualAudioRecoveryPolicy.isOnlyDefaultInputProperty("properties=devices,default_input"))
+    }
+
+    @Test func overlappingSameDeviceConfigureCallsCoalesceInsteadOfRebuilding() {
+        #expect(AudioConfigurationCoalescingPolicy.shouldCoalesce(
+            inFlight: true,
+            inFlightDeviceUID: "MIsayV2ch_UID",
+            requestedDeviceUID: "MIsayV2ch_UID",
+            reason: "bluetooth_voice_start"
+        ))
+        #expect(!AudioConfigurationCoalescingPolicy.shouldCoalesce(
+            inFlight: true,
+            inFlightDeviceUID: "MIsayV2ch_UID",
+            requestedDeviceUID: "MIsayV2ch_UID",
+            reason: "recovery_hardware_change"
+        ))
+        #expect(!AudioConfigurationCoalescingPolicy.shouldCoalesce(
+            inFlight: true,
+            inFlightDeviceUID: "MIsayV2ch_UID",
+            requestedDeviceUID: "MIsayV2ch_UID",
+            reason: "settings_change"
+        ))
+        #expect(!AudioConfigurationCoalescingPolicy.shouldCoalesce(
+            inFlight: false,
+            inFlightDeviceUID: "MIsayV2ch_UID",
+            requestedDeviceUID: "MIsayV2ch_UID",
+            reason: "bluetooth_voice_start"
+        ))
+        #expect(!AudioConfigurationCoalescingPolicy.shouldCoalesce(
+            inFlight: true,
+            inFlightDeviceUID: "MIsayV2ch_UID",
+            requestedDeviceUID: "BlackHole2ch_UID",
+            reason: "bluetooth_voice_start"
+        ))
+        #expect(!AudioConfigurationCoalescingPolicy.shouldCoalesce(
+            inFlight: true,
+            inFlightDeviceUID: "",
+            requestedDeviceUID: "",
+            reason: "bluetooth_voice_start"
+        ))
+    }
+
+    @Test func audioGraphBindsCurrentDeviceBeforeConnectingMixer() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let outputSource = try String(contentsOf: root.appendingPathComponent(
+            "Sources/RemoteMic/AudioOutput.swift"
+        ), encoding: .utf8)
+        let selectRange = try #require(outputSource.range(of: "kAudioOutputUnitProperty_CurrentDevice"))
+        let connectRange = try #require(outputSource.range(of: "engine.connect(player, to: engine.mainMixerNode"))
+        #expect(selectRange.lowerBound < connectRange.lowerBound)
     }
 }

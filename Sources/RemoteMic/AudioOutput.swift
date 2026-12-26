@@ -887,6 +887,24 @@ enum AudioEngineConfigurationChangePolicy {
 }
 
 enum VirtualAudioRecoveryPolicy {
+    static func parsedProperties(from details: String) -> Set<String> {
+        guard details.hasPrefix("properties=") else { return [] }
+        let raw = details.dropFirst("properties=".count)
+        return Set(
+            raw.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+    }
+
+    static func includesDefaultInputProperty(_ details: String) -> Bool {
+        parsedProperties(from: details).contains("default_input")
+    }
+
+    static func isOnlyDefaultInputProperty(_ details: String) -> Bool {
+        parsedProperties(from: details) == ["default_input"]
+    }
+
     static func shouldIgnoreDefaultSystemOutputChange(
         details: String,
         configurationHealthy: Bool
@@ -1009,6 +1027,50 @@ enum AudioConfigurationRetryPolicy {
         afterAttempt attempt: Int
     ) -> Bool {
         result == .timedOut && attempt < maximumAttempts
+    }
+}
+
+enum AudioConfigurationCoalescingPolicy {
+    static let nonCoalescingExactReasons: Set<String> = [
+        "settings_change",
+        "configuration_import",
+        "user_requested_voice_recovery",
+    ]
+
+    /// When an `AVAudioEngine` build is already in flight for the exact same
+    /// target device UID (for example, `bluetooth_ready` warming up right as
+    /// the user presses the voice button), reuse that build instead of bumping
+    /// generation and destroying a healthy engine mid-build. Never coalesce
+    /// recovery, hardware-change, or explicit user/settings rebuild requests
+    /// into an older pre-change build.
+    static func shouldCoalesce(
+        inFlight: Bool,
+        inFlightDeviceUID: String?,
+        requestedDeviceUID: String,
+        reason: String
+    ) -> Bool {
+        guard inFlight,
+              !requestedDeviceUID.isEmpty,
+              inFlightDeviceUID == requestedDeviceUID else {
+            return false
+        }
+        if reason.hasPrefix("recovery_") || nonCoalescingExactReasons.contains(reason) {
+            return false
+        }
+        return true
+    }
+}
+
+enum VirtualAudioOutputStatusPolicy {
+    static let explicitFailureKeys: Set<String> = [
+        "audio.output.start_failed",
+        "audio.output.select_failed",
+        "audio.output.core_audio_open_failed",
+        "audio.output.selected_unavailable",
+    ]
+
+    static func isFailureStatusKey(_ key: String) -> Bool {
+        explicitFailureKeys.contains(key)
     }
 }
 
@@ -1424,13 +1486,11 @@ final class VirtualAudioOutput {
             }
             logStage("engine_created")
             logStage("player_created")
-            logStage("attach_player")
-            engine.attach(player)
-            logStage("attach_player_completed")
-            logStage("connect_mixer_call")
-            engine.connect(player, to: engine.mainMixerNode, format: self.sourceFormat)
-            logStage("connect_mixer_completed")
 
+            // Bind the explicit CoreAudio output device BEFORE touching
+            // `mainMixerNode` so the mixer negotiates formats directly against
+            // the target virtual mic instead of macOS's transient default output
+            // (e.g. Bluetooth SCO or an external DAC).
             logStage("open_output_unit")
             guard let outputUnit = engine.outputNode.audioUnit else {
                 engine.stop()
@@ -1453,7 +1513,6 @@ final class VirtualAudioOutput {
                 UInt32(MemoryLayout<AudioDeviceID>.size)
             )
             guard result == noErr else {
-                player.stop()
                 engine.stop()
                 throw AudioGraphConfigurationFailure(
                     status: LocalizedMessage("audio.output.select_failed", arguments: [String(result)]),
@@ -1464,6 +1523,26 @@ final class VirtualAudioOutput {
                 )
             }
             logStage("select_device_completed")
+
+            let boundOutputFormat = engine.outputNode.outputFormat(forBus: 0)
+            guard boundOutputFormat.sampleRate > 0, boundOutputFormat.channelCount > 0 else {
+                engine.stop()
+                throw AudioGraphConfigurationFailure(
+                    status: LocalizedMessage("audio.output.selected_unavailable"),
+                    log: "AUDIO CONFIGURE failed reason=invalid_bound_output_format " +
+                        "queue=audio_output elapsed_ms=\(elapsedMilliseconds()) " +
+                        "sample_rate=\(boundOutputFormat.sampleRate) " +
+                        "channels=\(boundOutputFormat.channelCount) " +
+                        "target={\(CoreAudioDeviceCatalog.deviceDiagnostic(device))}"
+                )
+            }
+
+            logStage("attach_player")
+            engine.attach(player)
+            logStage("attach_player_completed")
+            logStage("connect_mixer_call")
+            engine.connect(player, to: engine.mainMixerNode, format: self.sourceFormat)
+            logStage("connect_mixer_completed")
 
             do {
                 logStage("prepare_engine")

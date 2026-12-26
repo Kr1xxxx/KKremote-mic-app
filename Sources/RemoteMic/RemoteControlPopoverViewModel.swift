@@ -108,6 +108,9 @@ final class RemoteControlPopoverViewModel: ObservableObject {
     @Published private(set) var hasCompatibleVirtualMic: Bool = false
     @Published private(set) var virtualMicBadgeState: PopoverVirtualMicBadgeState = .missing
     @Published private(set) var sampleRateLabel: String = CoreAudioDeviceCatalog.unavailableSampleRateLabel
+    @Published private(set) var hasLiveSampleRate: Bool = false
+    @Published private(set) var systemDefaultInputName: String? = nil
+    @Published private(set) var isSystemDefaultInputMismatched: Bool = false
     @Published private(set) var lastButtonLiveEvent: RemoteButtonLiveEvent? = nil
 
     // Voice & Doubao Controls
@@ -390,6 +393,7 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         .sink { [weak self] in
             MainActor.assumeIsolated {
                 self?.syncConnectionAndBattery()
+                self?.syncAudioAndVoice()
             }
         }
         .store(in: &cancellables)
@@ -397,8 +401,10 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         Publishers.MergeMany([
             model.$isStreaming.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             model.$audioDevices.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$audioStatus.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             model.$isAudioOutputReady.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             model.$selectedAudioDeviceSampleRateHz.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            model.$systemDefaultInputDevice.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             model.$isPlayingTestTone.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             settings.$selectedAudioDeviceUID.dropFirst().map { _ in () }.eraseToAnyPublisher(),
             settings.$voiceAudioRoutingEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
@@ -459,6 +465,7 @@ final class RemoteControlPopoverViewModel: ObservableObject {
             MainActor.assumeIsolated {
                 self?.syncMacMicrophone()
                 self?.syncConnectionAndBattery()
+                self?.syncAudioAndVoice()
             }
         }
         .store(in: &cancellables)
@@ -558,8 +565,11 @@ final class RemoteControlPopoverViewModel: ObservableObject {
         setIfChanged(\.hasCompatibleVirtualMic, to: hasCompatible)
 
         let routingEnabled = settings.voiceAudioRoutingEnabled
+        let hasExplicitAudioFailure = !model.isAudioOutputReady
+            && VirtualAudioOutputStatusPolicy.isFailureStatusKey(model.audioStatus.key)
         let hasUnselectedAutoCandidate = settings.selectedAudioDeviceUID.isEmpty && hasCompatible
         let ready = routingEnabled
+            && !hasExplicitAudioFailure
             && (model.isAudioOutputReady || compatibleSelected || hasUnselectedAutoCandidate)
         setIfChanged(\.isVirtualMicReady, to: ready)
 
@@ -575,6 +585,20 @@ final class RemoteControlPopoverViewModel: ObservableObject {
             hz: model.selectedAudioDeviceSampleRateHz
         )
         setIfChanged(\.sampleRateLabel, to: formattedRate)
+        setIfChanged(\.hasLiveSampleRate, to: model.selectedAudioDeviceSampleRateHz != nil)
+
+        let resolvedTargetUID = selectedDevice?.uid ?? doubaoDevice?.uid
+        let currentSystemInput = model.systemDefaultInputDevice
+        setIfChanged(\.systemDefaultInputName, to: currentSystemInput?.name)
+        let mismatched = settings.masterControlEnabled
+            && routingEnabled
+            && ready
+            && isConnected
+            && !model.macMicrophoneEnabled
+            && currentSystemInput != nil
+            && resolvedTargetUID != nil
+            && currentSystemInput?.uid != resolvedTargetUID
+        setIfChanged(\.isSystemDefaultInputMismatched, to: mismatched)
     }
 
     private func syncPreferences() {

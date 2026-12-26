@@ -8,6 +8,7 @@ struct RemoteControlPopoverActions {
     let openMappingSettings: () -> Void
     let openPermissionsSettings: () -> Void
     let openDoubaoSetup: () -> Void
+    let switchDefaultInputToVirtualMic: () -> Void
     let refreshAudioDevices: () -> Void
     let sendTestTone: () -> Void
     let toggleMacMicrophone: () -> Void
@@ -24,6 +25,7 @@ struct RemoteControlPopoverActions {
         openMappingSettings: @escaping () -> Void,
         openPermissionsSettings: @escaping () -> Void,
         openDoubaoSetup: @escaping () -> Void,
+        switchDefaultInputToVirtualMic: @escaping () -> Void = {},
         refreshAudioDevices: @escaping () -> Void,
         sendTestTone: @escaping () -> Void,
         toggleMacMicrophone: @escaping () -> Void,
@@ -39,6 +41,7 @@ struct RemoteControlPopoverActions {
         self.openMappingSettings = openMappingSettings
         self.openPermissionsSettings = openPermissionsSettings
         self.openDoubaoSetup = openDoubaoSetup
+        self.switchDefaultInputToVirtualMic = switchDefaultInputToVirtualMic
         self.refreshAudioDevices = refreshAudioDevices
         self.sendTestTone = sendTestTone
         self.toggleMacMicrophone = toggleMacMicrophone
