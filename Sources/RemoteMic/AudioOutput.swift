@@ -927,6 +927,22 @@ enum VirtualAudioRecoveryPolicy {
             configurationHealthy
     }
 
+    /// After an intentional idle release (`idle_timeout`), macOS CoreAudio tears down
+    /// its transient aggregate device and emits `kAudioHardwarePropertyDevices` ~1s later.
+    /// Background hardware notifications must not wake an intentionally idle-released
+    /// engine back up while no voice source is active.
+    static func shouldIgnoreIdleReleasedHardwareChange(
+        reason: String,
+        releasedForIdle: Bool,
+        hasActiveAudioSource: Bool,
+        pendingVoiceBufferCount: Int
+    ) -> Bool {
+        reason == "hardware_change" &&
+            releasedForIdle &&
+            !hasActiveAudioSource &&
+            pendingVoiceBufferCount == 0
+    }
+
     static func debounceDelay(
         reason: String,
         hasActiveAudioSource: Bool,
@@ -937,6 +953,35 @@ enum VirtualAudioRecoveryPolicy {
             return 0.15
         }
         return 1.0
+    }
+}
+
+enum VirtualAudioOutputDeviceDriftDecision: Equatable {
+    case aligned
+    case rebindInPlace
+    case escalateToRecovery
+}
+
+/// Decides how `VirtualAudioOutput` responds when macOS CoreAudio (`ddagg`) silently
+/// rewrites `kAudioOutputUnitProperty_CurrentDevice` on `AVAudioEngine`'s `outputNode`
+/// AUHAL away from the explicitly selected virtual microphone (for example after any
+/// `kAudioHardwarePropertyDefaultInputDevice` change on macOS 15+).
+enum VirtualAudioOutputDeviceDriftPolicy {
+    static let maxInPlaceRebindsPerWindow = 3
+    static let windowDuration: TimeInterval = 2.0
+
+    static func decide(
+        expectedDeviceID: AudioDeviceID,
+        actualDeviceID: AudioDeviceID?,
+        recentRebindCount: Int
+    ) -> VirtualAudioOutputDeviceDriftDecision {
+        guard let actualDeviceID else { return .escalateToRecovery }
+        if actualDeviceID == expectedDeviceID {
+            return .aligned
+        }
+        return recentRebindCount < maxInPlaceRebindsPerWindow
+            ? .rebindInPlace
+            : .escalateToRecovery
     }
 }
 
@@ -1198,10 +1243,55 @@ final class VirtualAudioOutput {
         let completion: (VirtualAudioDrainOutcome) -> Void
     }
 
+    private final class OutputDeviceListenerBox: @unchecked Sendable {
+        weak var owner: VirtualAudioOutput?
+        weak var engine: AVAudioEngine?
+        let generation: UInt64
+        let expectedDeviceID: AudioDeviceID
+        let engineQueue: DispatchQueue
+
+        init(
+            owner: VirtualAudioOutput,
+            engine: AVAudioEngine,
+            generation: UInt64,
+            expectedDeviceID: AudioDeviceID,
+            engineQueue: DispatchQueue
+        ) {
+            self.owner = owner
+            self.engine = engine
+            self.generation = generation
+            self.expectedDeviceID = expectedDeviceID
+            self.engineQueue = engineQueue
+        }
+
+        func handleChange() {
+            engineQueue.async { [weak self] in
+                guard let self,
+                      let owner = self.owner,
+                      let engine = self.engine
+                else { return }
+                owner.handleOutputDevicePropertyChangedOnEngineQueue(
+                    for: engine,
+                    generation: self.generation,
+                    expectedDeviceID: self.expectedDeviceID,
+                    reason: "auhal_current_device_changed"
+                )
+            }
+        }
+    }
+
+    private static let outputDevicePropertyListener: AudioUnitPropertyListenerProc = { inRefCon, _, _, _, _ in
+        let box = Unmanaged<OutputDeviceListenerBox>.fromOpaque(inRefCon).takeUnretainedValue()
+        box.handleChange()
+    }
+
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
     private var engineConfigurationObserver: NSObjectProtocol?
     private var engineConfigurationGeneration: UInt64 = 0
+    private var outputDeviceListenerUnit: AudioUnit?
+    private var outputDeviceListenerBox: Unmanaged<OutputDeviceListenerBox>?
+    private var inPlaceDriftRebindTimestamps: [TimeInterval] = []
     private var rejectedWriteCount = 0
     private var lastRejectedWriteLogDate = Date.distantPast
     private let playbackLock = NSLock()
@@ -1283,6 +1373,10 @@ final class VirtualAudioOutput {
         self.engineStartCoordinator = engineStartCoordinator
         self.audioGraphFactory = audioGraphFactory
         engineQueue.setSpecific(key: engineQueueKey, value: ())
+    }
+
+    deinit {
+        removeOutputDevicePropertyListener()
     }
 
     /// Counts one buffer as queued for playback. Together with
@@ -1638,6 +1732,7 @@ final class VirtualAudioOutput {
             return .failed
         }
         observeConfigurationChanges(for: engine)
+        observeOutputDevicePropertyChanges(for: engine, expectedDeviceID: device.id)
         status = LocalizedMessage("audio.output.current_format", arguments: [device.name])
         logger(
             "AUDIO READY target={\(CoreAudioDeviceCatalog.deviceDiagnostic(device))} " +
@@ -2083,6 +2178,8 @@ final class VirtualAudioOutput {
             stopOnEngineQueue()
         } else if Thread.isMainThread {
             updateOutputState {
+                $0.selectedDevice = nil
+                $0.actualDevice = nil
                 $0.ready = false
                 $0.healthy = false
                 $0.engineRunning = false
@@ -2133,7 +2230,9 @@ final class VirtualAudioOutput {
                 interruptedSamples: interruptedSamples
             )
         }
+        removeOutputDevicePropertyListener()
         removeEngineConfigurationObserver()
+        inPlaceDriftRebindTimestamps.removeAll(keepingCapacity: true)
         player?.stop()
         engine?.stop()
         player = nil
@@ -2361,6 +2460,162 @@ final class VirtualAudioOutput {
             self.engineConfigurationObserver = nil
         }
         engineConfigurationGeneration &+= 1
+    }
+
+    /// Watches `kAudioOutputUnitProperty_CurrentDevice` on the active AUHAL so silent
+    /// macOS `ddagg` device hijacks (which leave `AVAudioEngine.isRunning == true` and
+    /// never post `.AVAudioEngineConfigurationChange`) are caught and rebound immediately.
+    private func observeOutputDevicePropertyChanges(
+        for engine: AVAudioEngine,
+        expectedDeviceID: AudioDeviceID
+    ) {
+        dispatchPrecondition(condition: .onQueue(engineQueue))
+        removeOutputDevicePropertyListener()
+        inPlaceDriftRebindTimestamps.removeAll(keepingCapacity: true)
+        guard let outputUnit = engine.outputNode.audioUnit else { return }
+        let box = OutputDeviceListenerBox(
+            owner: self,
+            engine: engine,
+            generation: engineConfigurationGeneration,
+            expectedDeviceID: expectedDeviceID,
+            engineQueue: engineQueue
+        )
+        let retained = Unmanaged.passRetained(box)
+        let status = AudioUnitAddPropertyListener(
+            outputUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            Self.outputDevicePropertyListener,
+            retained.toOpaque()
+        )
+        if status == noErr {
+            outputDeviceListenerUnit = outputUnit
+            outputDeviceListenerBox = retained
+        } else {
+            retained.release()
+            logger(
+                "AUDIO OUTPUT device_listener_failed " +
+                    AppLogger.errorFields(domain: "os_status", code: Int(status))
+            )
+        }
+    }
+
+    private func removeOutputDevicePropertyListener() {
+        guard let unit = outputDeviceListenerUnit,
+              let box = outputDeviceListenerBox
+        else { return }
+        _ = AudioUnitRemovePropertyListenerWithUserData(
+            unit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            Self.outputDevicePropertyListener,
+            box.toOpaque()
+        )
+        outputDeviceListenerUnit = nil
+        outputDeviceListenerBox = nil
+        box.release()
+    }
+
+    /// Verifies on `engineQueue` that the live AUHAL output device still matches
+    /// `selectedDevice` and refreshes cached route diagnostics (e.g. after a system
+    /// default-input change).
+    func verifyDeviceBindingAsync(reason: String) {
+        engineQueue.async { [weak self] in
+            guard let self,
+                  let engine = self.engine,
+                  let selected = self.selectedDevice
+            else { return }
+            self.handleOutputDevicePropertyChangedOnEngineQueue(
+                for: engine,
+                generation: self.engineConfigurationGeneration,
+                expectedDeviceID: selected.id,
+                reason: reason
+            )
+        }
+    }
+
+    private func handleOutputDevicePropertyChangedOnEngineQueue(
+        for engine: AVAudioEngine,
+        generation: UInt64,
+        expectedDeviceID: AudioDeviceID,
+        reason: String
+    ) {
+        dispatchPrecondition(condition: .onQueue(engineQueue))
+        guard self.engine === engine,
+              self.engineConfigurationGeneration == generation,
+              let selected = self.selectedDevice,
+              selected.id == expectedDeviceID
+        else { return }
+
+        let actual = currentOutputDevice()
+        let now = uptime()
+        inPlaceDriftRebindTimestamps.removeAll {
+            now - $0 > VirtualAudioOutputDeviceDriftPolicy.windowDuration
+        }
+        let decision = VirtualAudioOutputDeviceDriftPolicy.decide(
+            expectedDeviceID: selected.id,
+            actualDeviceID: actual?.id,
+            recentRebindCount: inPlaceDriftRebindTimestamps.count
+        )
+        switch decision {
+        case .aligned:
+            refreshOutputStateOnEngineQueue()
+            return
+        case .rebindInPlace:
+            logger(
+                "AUDIO OUTPUT device_drift_detected reason=\(reason) generation=\(generation) " +
+                    "expected={\(CoreAudioDeviceCatalog.deviceDiagnostic(selected))} " +
+                    "actual={\(CoreAudioDeviceCatalog.deviceDiagnostic(actual))} " +
+                    "action=rebind_in_place"
+            )
+            inPlaceDriftRebindTimestamps.append(now)
+            guard let outputUnit = engine.outputNode.audioUnit else {
+                refreshOutputStateOnEngineQueue()
+                onConfigurationChange?()
+                return
+            }
+            var targetDeviceID = selected.id
+            let setResult = AudioUnitSetProperty(
+                outputUnit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &targetDeviceID,
+                UInt32(MemoryLayout<AudioDeviceID>.size)
+            )
+            if setResult == noErr {
+                if !engine.isRunning {
+                    try? engine.start()
+                }
+                if let player = self.player, !player.isPlaying {
+                    _ = AudioPlayerNodeSafety.play(player)
+                }
+            }
+            refreshOutputStateOnEngineQueue()
+            if setResult == noErr && cachedOutputState.healthy {
+                logger(
+                    "AUDIO OUTPUT device_drift_rebound reason=\(reason) generation=\(generation) " +
+                        "result=ready expected={\(CoreAudioDeviceCatalog.deviceDiagnostic(selected))} " +
+                        "state={\(diagnosticState())}"
+                )
+            } else {
+                logger(
+                    "AUDIO OUTPUT device_drift_rebound reason=\(reason) generation=\(generation) " +
+                        "result=failed os_status=\(setResult) " +
+                        "expected={\(CoreAudioDeviceCatalog.deviceDiagnostic(selected))} " +
+                        "state={\(diagnosticState())}"
+                )
+                onConfigurationChange?()
+            }
+        case .escalateToRecovery:
+            refreshOutputStateOnEngineQueue()
+            logger(
+                "AUDIO OUTPUT device_drift_detected reason=\(reason) generation=\(generation) " +
+                    "expected={\(CoreAudioDeviceCatalog.deviceDiagnostic(selected))} " +
+                    "actual={\(CoreAudioDeviceCatalog.deviceDiagnostic(actual))} " +
+                    "action=escalate_recovery recent_rebinds=\(inPlaceDriftRebindTimestamps.count) " +
+                    "state={\(diagnosticState())}"
+            )
+            onConfigurationChange?()
+        }
     }
 
     func diagnosticState() -> String {

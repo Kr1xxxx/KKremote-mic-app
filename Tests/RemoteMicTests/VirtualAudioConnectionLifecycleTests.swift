@@ -1678,4 +1678,85 @@ struct VirtualAudioConnectionLifecycleTests {
         let connectRange = try #require(outputSource.range(of: "engine.connect(player, to: engine.mainMixerNode"))
         #expect(selectRange.lowerBound < connectRange.lowerBound)
     }
+
+    @Test func outputDeviceDriftPolicyRebindsBoundedlyThenEscalates() {
+        #expect(VirtualAudioOutputDeviceDriftPolicy.decide(
+            expectedDeviceID: 52,
+            actualDeviceID: 52,
+            recentRebindCount: 0
+        ) == .aligned)
+        #expect(VirtualAudioOutputDeviceDriftPolicy.decide(
+            expectedDeviceID: 52,
+            actualDeviceID: 110,
+            recentRebindCount: 0
+        ) == .rebindInPlace)
+        #expect(VirtualAudioOutputDeviceDriftPolicy.decide(
+            expectedDeviceID: 52,
+            actualDeviceID: 110,
+            recentRebindCount: VirtualAudioOutputDeviceDriftPolicy.maxInPlaceRebindsPerWindow - 1
+        ) == .rebindInPlace)
+        #expect(VirtualAudioOutputDeviceDriftPolicy.decide(
+            expectedDeviceID: 52,
+            actualDeviceID: 110,
+            recentRebindCount: VirtualAudioOutputDeviceDriftPolicy.maxInPlaceRebindsPerWindow
+        ) == .escalateToRecovery)
+        #expect(VirtualAudioOutputDeviceDriftPolicy.decide(
+            expectedDeviceID: 52,
+            actualDeviceID: nil,
+            recentRebindCount: 0
+        ) == .escalateToRecovery)
+    }
+
+    @Test func idleReleasedEngineIgnoresBackgroundHardwareChangesUntilVoiceWakesIt() {
+        #expect(VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange(
+            reason: "hardware_change",
+            releasedForIdle: true,
+            hasActiveAudioSource: false,
+            pendingVoiceBufferCount: 0
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange(
+            reason: "hardware_change",
+            releasedForIdle: false,
+            hasActiveAudioSource: false,
+            pendingVoiceBufferCount: 0
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange(
+            reason: "hardware_change",
+            releasedForIdle: true,
+            hasActiveAudioSource: true,
+            pendingVoiceBufferCount: 0
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange(
+            reason: "hardware_change",
+            releasedForIdle: true,
+            hasActiveAudioSource: false,
+            pendingVoiceBufferCount: 1
+        ))
+        #expect(!VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange(
+            reason: "engine_configuration_change",
+            releasedForIdle: true,
+            hasActiveAudioSource: false,
+            pendingVoiceBufferCount: 0
+        ))
+    }
+
+    @Test func auhalDriftListenerAndIdleReleaseOrderingAreWiredInProductionCode() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let outputSource = try String(contentsOf: root.appendingPathComponent(
+            "Sources/RemoteMic/AudioOutput.swift"
+        ), encoding: .utf8)
+        let modelSource = try String(contentsOf: root.appendingPathComponent(
+            "Sources/RemoteMic/BridgeAppModel.swift"
+        ), encoding: .utf8)
+
+        #expect(outputSource.contains("AudioUnitAddPropertyListener("))
+        #expect(outputSource.contains("AudioUnitRemovePropertyListenerWithUserData("))
+        #expect(outputSource.contains("AUDIO OUTPUT device_drift_detected"))
+        #expect(outputSource.contains("AUDIO OUTPUT device_drift_rebound"))
+        #expect(outputSource.contains("verifyDeviceBindingAsync(reason:"))
+        #expect(modelSource.contains("verifyDeviceBindingAsync(reason: \"default_input_changed\")"))
+        #expect(modelSource.contains("VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange("))
+        #expect(modelSource.contains("restoreManagedDefaultInputIfAppropriate(reason: \"\\(reason)_pre_configure\")"))
+    }
 }

@@ -1790,6 +1790,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var audioRecoveryBackoffState = AudioRecoveryBackoffState()
     private var virtualAudioReleaseGeneration: UInt64 = 0
     private var pendingVirtualAudioRelease: (generation: UInt64, reason: String)?
+    private var virtualAudioReleasedForIdle = false
     private var idleVirtualAudioReleaseWorkItem: DispatchWorkItem?
     private var systemAudioSuspensionState = SystemAudioSuspensionState()
     private var pendingSystemWakeBluetoothRecovery = false
@@ -3859,6 +3860,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         cancelVirtualAudioReleaseIfPending(trigger: "rebind_\(reason)")
         virtualAudioReleaseGeneration &+= 1
+        if !reason.hasPrefix("recovery_") {
+            virtualAudioReleasedForIdle = false
+        }
         let deviceUID = audioDevices.isEmpty
             ? settings.selectedAudioDeviceUID
             : migrateStaleBuiltInAudioSelectionIfNeeded(in: audioDevices, reason: reason)
@@ -3885,6 +3889,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if !reason.hasPrefix("recovery_") {
             invalidatePendingAudioRecovery()
         }
+        // Restore managed default input BEFORE starting AVAudioEngine so macOS CoreAudio
+        // (`ddagg`) does not see a post-start default-input change and hijack the AUHAL
+        // output device back to the built-in speaker.
+        let restoredDefaultInputPreConfigure = (!macMicrophoneState.isActive &&
+            deviceUID == settings.selectedAudioDeviceUID)
+            ? restoreManagedDefaultInputIfAppropriate(reason: "\(reason)_pre_configure")
+            : false
         let generation = audioConfigurationGeneration
         AppLogger.shared.write("AUDIO REBIND begin reason=\(reason) state={\(audioOutput.diagnosticState())}")
         // 音量作用在写缓冲的出口，重启链路不会丢；这里再同步一次，避免外部重建后回到 100%。
@@ -3954,9 +3965,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                     self.resetAudioRecoveryRetryState()
                 }
                 if configured {
+                    self.virtualAudioReleasedForIdle = false
                     self.restoreManagedDefaultInputIfAppropriate(reason: reason)
                     self.scheduleIdleVirtualAudioRelease()
-                } else if reason.contains("voice"), !self.isAudioOutputReady {
+                } else if reason.contains("voice") || restoredDefaultInputPreConfigure, !self.isAudioOutputReady {
                     self.switchDefaultInputToFallbackIfNeeded(reason: "configure_failed_\(reason)")
                 }
                 let supersededCompletions = self.pendingAudioConfigurationCompletions
@@ -4079,8 +4091,21 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             }
             guard !VirtualAudioRecoveryPolicy.isOnlyDefaultInputProperty(details) else {
                 self.refreshAudioDevices()
+                self.audioOutput.verifyDeviceBindingAsync(reason: "default_input_changed")
                 AppLogger.shared.write(
                     "AUDIO RECOVERY ignored reason=\(reason) detail=\(details) explicit_output_unchanged"
+                )
+                return
+            }
+            guard !VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange(
+                reason: reason,
+                releasedForIdle: self.virtualAudioReleasedForIdle,
+                hasActiveAudioSource: self.hasActiveVirtualAudioSource,
+                pendingVoiceBufferCount: self.audioOutput.pendingVoiceBufferCountForDiagnostics
+            ) else {
+                self.refreshAudioDevices()
+                AppLogger.shared.write(
+                    "AUDIO RECOVERY ignored reason=\(reason) detail=\(details) idle_released"
                 )
                 return
             }
@@ -11148,13 +11173,16 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return
         }
         guard pendingVirtualAudioRelease == nil else { return }
-        switchDefaultInputToFallbackIfNeeded(reason: reason)
         let pendingVoiceBufferCount = audioOutput.pendingVoiceBufferCountForDiagnostics
         guard VirtualAudioConnectionLifecyclePolicy.shouldScheduleRelease(
             hasPendingRelease: pendingVirtualAudioRelease != nil,
             hasAllocatedOutputResources: audioOutput.hasAllocatedOutputResources,
             pendingVoiceBufferCount: pendingVoiceBufferCount
         ) else {
+            switchDefaultInputToFallbackIfNeeded(reason: reason)
+            if reason == "idle_timeout" {
+                virtualAudioReleasedForIdle = true
+            }
             isAudioOutputReady = false
             testToneStatus = LocalizedMessage("audio.output.none_or_unavailable")
             return
@@ -11190,7 +11218,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 )
                 return
             }
+            // Stop AVAudioEngine BEFORE switching default input away from the virtual mic
+            // so macOS `ddagg` does not hijack a live AUHAL or churn aggregate devices.
             self.audioOutput.stop()
+            self.switchDefaultInputToFallbackIfNeeded(reason: reason)
+            if reason == "idle_timeout" {
+                self.virtualAudioReleasedForIdle = true
+            }
             self.cancelIdleVirtualAudioRelease()
             self.isAudioOutputReady = false
             self.testToneStatus = LocalizedMessage("audio.output.none_or_unavailable")
@@ -11349,9 +11383,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         restoreManagedDefaultInputIfAppropriate(reason: reason)
     }
 
-    private func restoreManagedDefaultInputIfAppropriate(reason: String) {
-        guard !macMicrophoneState.isActive else { return }
-        guard let transition = managedDefaultInputTransition else { return }
+    @discardableResult
+    private func restoreManagedDefaultInputIfAppropriate(reason: String) -> Bool {
+        guard !macMicrophoneState.isActive else { return false }
+        guard let transition = managedDefaultInputTransition else { return false }
         let currentDefault = CoreAudioDeviceCatalog.defaultInputDevice()
         guard DefaultInputFallbackPolicy.shouldRestoreBeforeVoiceTrigger(
             requiresAudioOutput: true,
@@ -11365,13 +11400,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             AppLogger.shared.write(
                 "AUDIO DEFAULT_INPUT restore_skipped reason=\(reason) current={\(CoreAudioDeviceCatalog.deviceDiagnostic(currentDefault))}"
             )
-            return
+            return false
         }
         guard let virtualInput = CoreAudioDeviceCatalog.inputDevices().first(where: {
             $0.uid == transition.virtualUID
         }) else {
             AppLogger.shared.write("AUDIO DEFAULT_INPUT restore_failed reason=\(reason) virtual_unavailable")
-            return
+            return false
         }
         let result = CoreAudioDeviceCatalog.setDefaultInputDevice(virtualInput)
         if result == noErr {
@@ -11384,12 +11419,14 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 "AUDIO DEFAULT_INPUT restore_applied reason=\(reason) " +
                     "target={\(CoreAudioDeviceCatalog.deviceDiagnostic(virtualInput))}"
             )
+            return true
         } else {
             AppLogger.shared.write(
                 "AUDIO DEFAULT_INPUT restore_failed reason=\(reason) " +
                     "target={\(CoreAudioDeviceCatalog.deviceDiagnostic(virtualInput))} " +
                     AppLogger.errorFields(domain: "os_status", code: Int(result))
             )
+            return false
         }
     }
 
