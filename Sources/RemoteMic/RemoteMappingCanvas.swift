@@ -202,7 +202,7 @@ struct RemoteMappingCanvas: View {
                     measuredWidth = availableWidth
                 }
             }
-            .onChange(of: availableWidth) { _, newWidth in
+            .onChange(of: availableWidth) { newWidth in
                 if abs(measuredWidth - newWidth) > 0.5 {
                     measuredWidth = newWidth
                 }
