@@ -1809,3 +1809,6 @@
 "popover.menu.reset_hud_position" = "重置倒计时浮窗位置";
 "popover.menu.detached_window" = "悬浮窗口置顶";
 "popover.menu.dock_window" = "收回菜单栏弹窗";
+"resource_usage.memory_label" = "内存";
+"resource_usage.cpu_label" = "CPU";
+"resource_usage.tooltip_format" = "当前软件实时占用：内存 %@，CPU %@";

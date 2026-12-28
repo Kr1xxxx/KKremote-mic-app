@@ -148,6 +148,8 @@ struct RemoteControlPopoverView: View {
 
             Spacer(minLength: 6)
 
+            AppResourceUsageBadge(style: .popoverHeader)
+
             Button(action: onToggleDetach) {
                 Image(systemName: viewModel.isDetached ? "pip.exit" : "pip.enter")
                     .font(.system(size: 13, weight: .medium))

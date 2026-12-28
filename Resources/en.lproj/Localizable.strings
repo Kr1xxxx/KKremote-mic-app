@@ -1810,3 +1810,6 @@
 "popover.menu.reset_hud_position" = "Reset Countdown Position";
 "popover.menu.detached_window" = "Float Window on Top";
 "popover.menu.dock_window" = "Dock to Menu Bar";
+"resource_usage.memory_label" = "RAM";
+"resource_usage.cpu_label" = "CPU";
+"resource_usage.tooltip_format" = "Live app usage: Memory %@, CPU %@";

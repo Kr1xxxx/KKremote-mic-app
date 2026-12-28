@@ -1404,12 +1404,16 @@ struct SettingsView: View {
         let effectiveContentPadding: CGFloat = isMIsay ? min(contentPadding, 18) : contentPadding
         return VStack(spacing: 0) {
             // 页头：上 8 / 下 8，标题 24、副标题 13，见产品界面规范「Mac 设置窗口页头」。
-            header()
-                .padding(.horizontal, headerHorizontalPadding)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.headerBackground)
+            HStack(alignment: .center, spacing: 12) {
+                header()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                AppResourceUsageBadge(style: .settingsHeader)
+            }
+            .padding(.horizontal, headerHorizontalPadding)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.headerBackground)
 
             palette.headerDivider
                 .frame(height: 1)
@@ -3404,8 +3408,11 @@ struct SettingsView: View {
             HStack(alignment: .bottom, spacing: 14) {
                 mappingPageHeader
                     .fixedSize(horizontal: true, vertical: false)
-                remoteDeviceSelector()
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                VStack(alignment: .trailing, spacing: 6) {
+                    AppResourceUsageBadge(style: .settingsHeader)
+                    remoteDeviceSelector()
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.horizontal, horizontalInset)
             .padding(.top, 8)
