@@ -11173,13 +11173,24 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return
         }
         guard pendingVirtualAudioRelease == nil else { return }
+        let shouldFallbackDefaultInput = { [weak self] () -> Bool in
+            guard let self else { return false }
+            let hasConnectedSource = self.readyBluetoothBridgeCount > 0 || self.hasConnectedNonXiaomiVoiceSource
+            return DefaultInputFallbackPolicy.shouldFallbackOnRelease(
+                reason: reason,
+                hasConnectedVoiceSource: hasConnectedSource,
+                systemSuspended: self.systemAudioSuspensionState.isSuspended
+            )
+        }
         let pendingVoiceBufferCount = audioOutput.pendingVoiceBufferCountForDiagnostics
         guard VirtualAudioConnectionLifecyclePolicy.shouldScheduleRelease(
             hasPendingRelease: pendingVirtualAudioRelease != nil,
             hasAllocatedOutputResources: audioOutput.hasAllocatedOutputResources,
             pendingVoiceBufferCount: pendingVoiceBufferCount
         ) else {
-            switchDefaultInputToFallbackIfNeeded(reason: reason)
+            if shouldFallbackDefaultInput() {
+                switchDefaultInputToFallbackIfNeeded(reason: reason)
+            }
             if reason == "idle_timeout" {
                 virtualAudioReleasedForIdle = true
             }
@@ -11221,7 +11232,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             // Stop AVAudioEngine BEFORE switching default input away from the virtual mic
             // so macOS `ddagg` does not hijack a live AUHAL or churn aggregate devices.
             self.audioOutput.stop()
-            self.switchDefaultInputToFallbackIfNeeded(reason: reason)
+            if shouldFallbackDefaultInput() {
+                self.switchDefaultInputToFallbackIfNeeded(reason: reason)
+            }
             if reason == "idle_timeout" {
                 self.virtualAudioReleasedForIdle = true
             }

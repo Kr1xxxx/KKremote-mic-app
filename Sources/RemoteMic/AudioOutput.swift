@@ -1172,6 +1172,21 @@ enum DefaultInputFallbackPolicy {
         managedVirtualUID == selectedVirtualUID && currentDefaultUID == managedFallbackUID
     }
 
+    /// Stopping `AVAudioEngine` alone releases CoreAudio's idle sleep assertion.
+    /// While a remote is still connected and the Mac is awake, an `idle_timeout`
+    /// release must keep macOS's default input on the virtual mic so apps like
+    /// Doubao do not silently fall back to the laptop microphone after 90s of quiet.
+    static func shouldFallbackOnRelease(
+        reason: String,
+        hasConnectedVoiceSource: Bool,
+        systemSuspended: Bool
+    ) -> Bool {
+        if reason == "idle_timeout", hasConnectedVoiceSource, !systemSuspended {
+            return false
+        }
+        return true
+    }
+
     /// Restoring the managed virtual default input BEFORE sending the voice hotkey (`Fn`)
     /// prevents voice tools (such as Doubao) from capturing the fallback laptop microphone
     /// while `AVAudioEngine` is still rebinding asynchronously after an idle release.

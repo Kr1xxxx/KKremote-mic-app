@@ -1758,5 +1758,39 @@ struct VirtualAudioConnectionLifecycleTests {
         #expect(modelSource.contains("verifyDeviceBindingAsync(reason: \"default_input_changed\")"))
         #expect(modelSource.contains("VirtualAudioRecoveryPolicy.shouldIgnoreIdleReleasedHardwareChange("))
         #expect(modelSource.contains("restoreManagedDefaultInputIfAppropriate(reason: \"\\(reason)_pre_configure\")"))
+        #expect(modelSource.contains("DefaultInputFallbackPolicy.shouldFallbackOnRelease("))
+    }
+
+    @Test func idleTimeoutKeepsDefaultInputOnVirtualMicWhileRemoteStaysConnected() {
+        #expect(!DefaultInputFallbackPolicy.shouldFallbackOnRelease(
+            reason: "idle_timeout",
+            hasConnectedVoiceSource: true,
+            systemSuspended: false
+        ))
+        #expect(DefaultInputFallbackPolicy.shouldFallbackOnRelease(
+            reason: "idle_timeout",
+            hasConnectedVoiceSource: false,
+            systemSuspended: false
+        ))
+        #expect(DefaultInputFallbackPolicy.shouldFallbackOnRelease(
+            reason: "idle_timeout",
+            hasConnectedVoiceSource: true,
+            systemSuspended: true
+        ))
+        #expect(DefaultInputFallbackPolicy.shouldFallbackOnRelease(
+            reason: "bluetooth_disconnected",
+            hasConnectedVoiceSource: false,
+            systemSuspended: false
+        ))
+        #expect(DefaultInputFallbackPolicy.shouldFallbackOnRelease(
+            reason: "voice_audio_routing_disabled",
+            hasConnectedVoiceSource: true,
+            systemSuspended: false
+        ))
+        #expect(DefaultInputFallbackPolicy.shouldFallbackOnRelease(
+            reason: "system_screen_did_sleep",
+            hasConnectedVoiceSource: true,
+            systemSuspended: true
+        ))
     }
 }
