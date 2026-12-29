@@ -103,19 +103,53 @@ struct RemoteControlPopoverView: View {
 
     private func headerBar(palette: PopoverPalette) -> some View {
         let brand = AppBrandIdentity.current
-        return HStack(spacing: 10) {
+        return HStack(alignment: .center, spacing: 10) {
             if brand.isMIsay {
-                MIsayBrandMark()
+                MIsayBrandMark(size: 28)
             } else {
                 RemoteSilhouetteIcon()
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(brand.isMIsay ? brand.displayName : localization.text("app.name"))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(palette.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(brand.isMIsay ? brand.displayName : localization.text("app.name"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(palette.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    Spacer(minLength: 4)
+
+                    AppResourceUsageBadge(style: .popoverHeader)
+
+                    Button(action: onToggleDetach) {
+                        Image(systemName: viewModel.isDetached ? "pip.exit" : "pip.enter")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .buttonStyle(PopoverIconButtonStyle(isActive: false))
+                    .help(
+                        localization.text(
+                            viewModel.isDetached
+                                ? "popover.header.dock.help"
+                                : "popover.header.detach.help"
+                        )
+                    )
+                    .accessibilityLabel(
+                        localization.text(
+                            viewModel.isDetached
+                                ? "popover.header.dock.help"
+                                : "popover.header.detach.help"
+                        )
+                    )
+
+                    Toggle(
+                        localization.text("popover.header.master_toggle.accessibility"),
+                        isOn: masterControlBinding
+                    )
+                    .labelsHidden()
+                    .toggleStyle(PopoverIndicatorToggleStyle())
+                    .accessibilityLabel(localization.text("popover.header.master_toggle.accessibility"))
+                }
 
                 HStack(spacing: 5) {
                     Circle()
@@ -129,7 +163,7 @@ struct RemoteControlPopoverView: View {
                         .truncationMode(.tail)
 
                     if viewModel.showBatteryBadge {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             Image(systemName: batterySymbolName)
                                 .font(.system(size: 11, weight: .regular))
                                 .foregroundColor(batteryTintColor(palette: palette))
@@ -139,44 +173,15 @@ struct RemoteControlPopoverView: View {
                                     .font(.system(size: 12, weight: .regular))
                                     .monospacedDigit()
                                     .foregroundColor(palette.textSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.leading, 4)
                     }
                 }
             }
-
-            Spacer(minLength: 6)
-
-            AppResourceUsageBadge(style: .popoverHeader)
-
-            Button(action: onToggleDetach) {
-                Image(systemName: viewModel.isDetached ? "pip.exit" : "pip.enter")
-                    .font(.system(size: 13, weight: .medium))
-            }
-            .buttonStyle(PopoverIconButtonStyle(isActive: false))
-            .help(
-                localization.text(
-                    viewModel.isDetached
-                        ? "popover.header.dock.help"
-                        : "popover.header.detach.help"
-                )
-            )
-            .accessibilityLabel(
-                localization.text(
-                    viewModel.isDetached
-                        ? "popover.header.dock.help"
-                        : "popover.header.detach.help"
-                )
-            )
-
-            Toggle(
-                localization.text("popover.header.master_toggle.accessibility"),
-                isOn: masterControlBinding
-            )
-            .labelsHidden()
-            .toggleStyle(PopoverIndicatorToggleStyle())
-            .accessibilityLabel(localization.text("popover.header.master_toggle.accessibility"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

@@ -141,45 +141,40 @@ final class AppResourceUsageMonitor: ObservableObject {
     }
 
     private func startSampling() {
-        let now = ProcessInfo.processInfo.systemUptime
-        let cpuNow = AppResourceUsageSampler.readProcessCPUTimeSeconds()
-        let memNow = AppResourceUsageSampler.readMemoryBytes()
+        // Refresh memory immediately; seed the CPU baseline on the next runloop turn after
+        // initial popover/window layout finishes so the opening render does not spike CPU%.
+        snapshot = AppResourceUsageSnapshot(
+            memoryBytes: AppResourceUsageSampler.readMemoryBytes(),
+            cpuPercent: snapshot.cpuPercent
+        )
+        lastCPUTimeSeconds = nil
+        lastSampleUptime = nil
 
-        var computedCPU = snapshot.cpuPercent
-        if let prevCPU = lastCPUTimeSeconds,
-           let prevTime = lastSampleUptime,
-           let cpuNow {
-            if let pct = AppResourceUsageSampler.cpuPercentage(
-                previousCPUTime: prevCPU,
-                currentCPUTime: cpuNow,
-                elapsedWallSeconds: now - prevTime
-            ) {
-                computedCPU = pct
-            }
-        }
-        lastCPUTimeSeconds = cpuNow
-        lastSampleUptime = now
-        snapshot = AppResourceUsageSnapshot(memoryBytes: memNow, cpuPercent: computedCPU)
-
-        // Schedule a quick first delta so CPU% populates right after opening instead of waiting 2s.
         initialBurstWorkItem?.cancel()
-        if computedCPU == nil {
+        initialBurstWorkItem = nil
+        pollingTimer?.invalidate()
+        pollingTimer = nil
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.activeObserverCount > 0 else { return }
+            self.lastCPUTimeSeconds = AppResourceUsageSampler.readProcessCPUTimeSeconds()
+            self.lastSampleUptime = ProcessInfo.processInfo.systemUptime
+
             let work = DispatchWorkItem { [weak self] in
                 self?.sampleNow()
             }
-            initialBurstWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
-        }
+            self.initialBurstWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
 
-        pollingTimer?.invalidate()
-        let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.sampleNow()
+            let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.sampleNow()
+                }
             }
+            timer.tolerance = 0.4
+            RunLoop.main.add(timer, forMode: .common)
+            self.pollingTimer = timer
         }
-        timer.tolerance = 0.4
-        RunLoop.main.add(timer, forMode: .common)
-        pollingTimer = timer
     }
 
     private func stopSampling() {
@@ -229,12 +224,16 @@ struct AppResourceUsageBadge: View {
         Group {
             switch style {
             case .popoverHeader:
-                VStack(alignment: .trailing, spacing: 1) {
+                HStack(spacing: 5) {
                     Text(monitor.snapshot.formattedMemory)
                         .font(.system(size: 12, weight: .medium))
                         .monospacedDigit()
                         .foregroundColor(palette.textSecondary)
                         .lineLimit(1)
+
+                    Rectangle()
+                        .fill(palette.headerDivider)
+                        .frame(width: 1, height: 9)
 
                     Text("\(localization.text("resource_usage.cpu_label")) \(monitor.snapshot.formattedCPU)")
                         .font(.system(size: 12, weight: .regular))
@@ -243,6 +242,7 @@ struct AppResourceUsageBadge: View {
                         .lineLimit(1)
                 }
                 .fixedSize(horizontal: true, vertical: false)
+                .padding(.trailing, 2)
 
             case .settingsHeader:
                 HStack(spacing: 8) {
