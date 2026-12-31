@@ -75,10 +75,12 @@ struct AppIconControllerTests {
             app.applicationIconImage = originalDockIcon
         }
 
-        // Reproduce the bundle's opaque icon being cached before the runtime icon applies.
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let square = try #require(NSImage(contentsOf: root.appendingPathComponent("Resources/AppIcon.png")))
+        // Reproduce an opaque square icon being cached before the runtime icon applies.
+        let square = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+            NSColor.systemBlue.setFill()
+            rect.fill()
+            return true
+        }
         NSImage(named: NSImage.applicationIconName)?.setName(nil)
         #expect(square.setName(NSImage.applicationIconName))
         app.applicationIconImage = square
