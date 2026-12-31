@@ -1574,6 +1574,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         bluetoothBridges.values.contains { $0.isConnectionBusy }
     }
     private var remoteRecoveryBudgets: [UUID: RemoteConnectionRecovery] = [:]
+    private var hidConnectedProfileIDs: Set<UUID> = []
     @Published private(set) var remoteRecoveryStates: [UUID: RemoteConnectionRecoveryStatus] = [:]
     private var screenshotBluetoothConnectionBlock: LocalizedMessage?
     private var pendingBluetoothVoiceStartIdentifier: UUID?
@@ -2305,6 +2306,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         voiceSessionApplicationName = nil
         releaseVoiceKeyIfNeeded()
         stopHIDMonitors()
+        hidConnectedProfileIDs.removeAll()
         isAudioOutputReady = false
         virtualAudioReleaseGeneration &+= 1
         pendingVirtualAudioRelease = nil
@@ -5105,6 +5107,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             "HID LOCATION_GATING mode=disabled reason=power_suppression_ids_are_not_device_identity"
         )
         guard settings.customMappingEnabled || backOnlyMode else {
+            hidConnectedProfileIDs.removeAll()
             hidStatus = LocalizedMessage("button_mapping.status.system_managed")
             return
         }
@@ -5434,16 +5437,30 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         monitor.onStatus = { [weak self, weak monitor] value in
             guard let self, let monitor else { return }
+            let recoveryTrigger: RemoteConnectionRecoveryTrigger?
             if let profileID = monitor.profileID {
                 self.recordHIDButtonStatus(value, profileID: profileID)
+                recoveryTrigger = HIDPresenceTransitionPolicy.recoveryTrigger(
+                    forStatusKey: value.key,
+                    profileID: profileID,
+                    connectedProfiles: &self.hidConnectedProfileIDs
+                )
+            } else {
+                recoveryTrigger = nil
             }
-            // A bound HID device appearing is evidence of presence, not a voice-key gesture.
-            // It may request recovery, but cannot reset that device's exhausted budget.
-            if value.key.hasPrefix("button_mapping.status.connected"),
+            // A fresh HID arrival (non-connected -> connected) is concrete hardware evidence
+            // that the remote is back online, earning one bounded assisted attempt even if
+            // an earlier sleep/disconnect paused automatic retries. Duplicate connected
+            // refreshes and monitor rebuilds stay on the automatic budget.
+            if let recoveryTrigger,
                let profileID = monitor.profileID,
                let profile = self.settings.remoteDeviceProfiles.first(where: { $0.id == profileID }),
                !profile.model.usesPrivateAdapter, let identifier = profile.bluetoothIdentifier {
-                self.connectBluetoothIdentifier(identifier, manual: false)
+                self.connectBluetoothIdentifier(
+                    identifier,
+                    manual: false,
+                    trigger: recoveryTrigger
+                )
             }
             if self.settings.selectedRemoteProfile?.model.isAppleSiriRemote == true {
                 return
@@ -5965,7 +5982,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         startBluetoothDiscoveryIfNeeded()
     }
 
-    private func connectBluetoothIdentifier(_ identifier: UUID, manual: Bool) {
+    private func connectBluetoothIdentifier(
+        _ identifier: UUID,
+        manual: Bool,
+        trigger: RemoteConnectionRecoveryTrigger? = nil
+    ) {
         let reconciledProfileID = reconcileStaleRemoteIdentity(for: identifier)
         if let bridge = bluetoothBridges[identifier] {
             if reconciledProfileID != nil {
@@ -5974,8 +5995,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 _ = registerBluetoothBridgeIfNeeded(bridge)
                 refreshBluetoothPresentation()
             }
-            if manual { bridge.reconnectNow(manual: true) }
-            else { bridge.start() }
+            if manual {
+                bridge.reconnectNow(manual: true)
+            } else if trigger == .hidConnected {
+                _ = bridge.reconnectNow(trigger: .hidConnected)
+            } else {
+                bridge.start(trigger: trigger)
+            }
             return
         }
         let budget = remoteRecoveryBudgets[identifier] ?? RemoteConnectionRecovery()
@@ -5983,7 +6009,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         let bridge = XiaomiBluetoothBridge(delegate: self, targetIdentifier: identifier, recovery: budget)
         bluetoothBridges[identifier] = bridge
         bridge.setSystemSuspended(systemAudioSuspensionState.isSuspended, reason: "bridge_start")
-        bridge.start(manual: manual)
+        bridge.start(manual: manual, trigger: trigger)
     }
 
     /// 发现回调带来新的 BLE identifier 时，先用 HID 指纹确认它是不是已有档案的同一只

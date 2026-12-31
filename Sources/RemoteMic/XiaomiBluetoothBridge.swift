@@ -175,6 +175,7 @@ final class XiaomiBluetoothBridge: NSObject {
     private let discoveredCandidate: ((UUID) -> Void)?
     private let reconcileCandidateIdentifier: ((UUID) -> Bool)?
     private let recovery: RemoteConnectionRecovery
+    private var pendingDeferredRecoveryTrigger: RemoteConnectionRecoveryTrigger?
     private var recoveryDeadlineWorkItem: DispatchWorkItem?
     private var discoveryWindowWorkItem: DispatchWorkItem?
     private var discoveryWindowStartedAt: TimeInterval?
@@ -330,14 +331,28 @@ final class XiaomiBluetoothBridge: NSObject {
         super.init()
     }
 
-    func start(manual: Bool = false) {
+    func start(
+        manual: Bool = false,
+        trigger requestedTrigger: RemoteConnectionRecoveryTrigger? = nil
+    ) {
         shouldRun = true
-        wakeRecoveryFailed = false
         if targetIdentifier == nil {
+            wakeRecoveryFailed = false
             refreshDiscovery(manual: manual)
             return
         }
-        let trigger: RemoteConnectionRecoveryTrigger = manual ? .manual : .automatic
+        let trigger = requestedTrigger ?? (manual ? .manual : .automatic)
+        guard !systemSuspension.isSuspended else {
+            pendingDeferredRecoveryTrigger = RemoteConnectionRecoveryTrigger.mergedDeferred(
+                existing: pendingDeferredRecoveryTrigger,
+                incoming: trigger
+            )
+            systemSuspension.markConnectionCycleNeeded()
+            AppLogger.shared.write(
+                "BLE SYSTEM_SUSPENSION phase=deferred result=paused reason=bridge_start trigger=\(trigger.rawValue)"
+            )
+            return
+        }
         let admission = recovery.begin(
             trigger: trigger,
             at: ProcessInfo.processInfo.systemUptime
@@ -349,16 +364,10 @@ final class XiaomiBluetoothBridge: NSObject {
             )
             return
         }
+        wakeRecoveryFailed = false
         armRecoveryDeadline()
         reconnectWorkItem?.cancel()
         reconnectPolicy.reset()
-        guard !systemSuspension.isSuspended else {
-            systemSuspension.markConnectionCycleNeeded()
-            AppLogger.shared.write(
-                "BLE SYSTEM_SUSPENSION phase=deferred result=paused reason=bridge_start"
-            )
-            return
-        }
         beginConnectionCycle()
     }
 
@@ -367,6 +376,7 @@ final class XiaomiBluetoothBridge: NSObject {
         wasReadyBeforeSuspension = false
         wakeRecoveryConsumed = false
         wakeRecoveryFailed = false
+        pendingDeferredRecoveryTrigger = nil
         recoveryDeadlineWorkItem?.cancel()
         discoveryWindowWorkItem?.cancel()
         discoveryWindowStartedAt = nil
@@ -411,14 +421,18 @@ final class XiaomiBluetoothBridge: NSObject {
             refreshDiscovery()
             return true
         }
+        let trigger = requestedTrigger ?? (manual ? .manual : .automatic)
         guard !systemSuspension.isSuspended else {
+            pendingDeferredRecoveryTrigger = RemoteConnectionRecoveryTrigger.mergedDeferred(
+                existing: pendingDeferredRecoveryTrigger,
+                incoming: trigger
+            )
             systemSuspension.markConnectionCycleNeeded()
             return false
         }
-        let trigger = requestedTrigger ?? (manual ? .manual : .automatic)
-        if trigger == .voiceKey || trigger == .manual {
-            // Explicit user intent may retry even after an earlier wake attempt
-            // already failed and a real device observation has not arrived.
+        if trigger == .voiceKey || trigger == .manual || trigger == .hidConnected {
+            // Explicit user intent or a fresh HID hardware arrival may retry
+            // even after an earlier wake attempt already failed.
             wakeRecoveryFailed = false
         }
         if trigger == .systemWake {
@@ -460,8 +474,8 @@ final class XiaomiBluetoothBridge: NSObject {
             }
             armRecoveryDeadline()
         } else if wasActive {
-            // User/system intent joins the already running bounded episode.
-            if trigger == .voiceKey || trigger == .systemWake {
+            // User/system/hardware-presence intent joins the already running bounded episode.
+            if trigger == .voiceKey || trigger == .systemWake || trigger == .hidConnected {
                 return true
             }
             if trigger == .manual {
@@ -594,6 +608,10 @@ final class XiaomiBluetoothBridge: NSObject {
             return
         }
         guard !systemSuspension.isSuspended else {
+            pendingDeferredRecoveryTrigger = RemoteConnectionRecoveryTrigger.mergedDeferred(
+                existing: pendingDeferredRecoveryTrigger,
+                incoming: trigger
+            )
             systemSuspension.markConnectionCycleNeeded()
             AppLogger.shared.write(
                 "BLE RECOVERY phase=deferred cause=system_suspended trigger=\(reason)"
@@ -694,13 +712,16 @@ final class XiaomiBluetoothBridge: NSObject {
     }
 
     func resumeConnectionCycleIfNeeded(reason: String) {
+        let deferredTrigger = pendingDeferredRecoveryTrigger
+        pendingDeferredRecoveryTrigger = nil
         guard systemSuspension.consumeConnectionCycleNeeded() else { return }
         guard shouldRun, !lifecycle.isReady else { return }
         AppLogger.shared.write(
             "BLE SYSTEM_SUSPENSION phase=recovering result=requested reason=\(reason) " +
-                "lifecycle=\(String(describing: lifecycle))"
+                "lifecycle=\(String(describing: lifecycle)) " +
+                "trigger=\((deferredTrigger ?? .automatic).rawValue)"
         )
-        _ = reconnectNow()
+        _ = reconnectNow(trigger: deferredTrigger)
     }
 
     private func beginConnectionCycle() {
@@ -1472,6 +1493,7 @@ final class XiaomiBluetoothBridge: NSObject {
             wasReadyBeforeSuspension = false
             wakeRecoveryConsumed = false
             wakeRecoveryFailed = false
+            pendingDeferredRecoveryTrigger = nil
             recoveryDeadlineWorkItem?.cancel()
             recoveryDeadlineWorkItem = nil
             lifecycle = .ready(generation)

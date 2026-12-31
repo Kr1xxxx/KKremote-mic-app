@@ -12,16 +12,39 @@ enum RemoteConnectionRecoveryStatus: String, Equatable {
 /// Why a bounded recovery episode started.
 ///
 /// Only `.automatic` is a connection-failure retry and spends the rolling
-/// failure budget. `.systemWake` and `.voiceKey` are lifecycle/user intent:
-/// they may start one bounded episode even after an automatic failure budget
-/// is exhausted, but they never create a background retry loop.
+/// failure budget. `.systemWake`, `.voiceKey`, and `.hidConnected` are
+/// lifecycle/user/hardware-presence intents: they may start one bounded
+/// episode even after an automatic failure budget is exhausted, but they
+/// never create a background retry loop.
 enum RemoteConnectionRecoveryTrigger: String, Equatable {
     case automatic
     case systemWake = "system_wake"
     case voiceKey = "voice_key"
+    case hidConnected = "hid_connected"
     case manual
 
     var countsAgainstFailureBudget: Bool { self == .automatic }
+
+    /// Preserves the strongest deferred trigger while system suspension defers
+    /// a connection cycle (e.g. `.hidConnected` arriving milliseconds before screen wake
+    /// must not be downgraded to `.automatic` on resume).
+    static func mergedDeferred(
+        existing: RemoteConnectionRecoveryTrigger?,
+        incoming: RemoteConnectionRecoveryTrigger
+    ) -> RemoteConnectionRecoveryTrigger {
+        guard let existing else { return incoming }
+        return incoming.deferredPriority >= existing.deferredPriority ? incoming : existing
+    }
+
+    private var deferredPriority: Int {
+        switch self {
+        case .automatic: return 0
+        case .systemWake: return 1
+        case .hidConnected: return 2
+        case .voiceKey: return 3
+        case .manual: return 4
+        }
+    }
 }
 
 enum RemoteConnectionRecoveryAdmission: Equatable {
@@ -61,6 +84,7 @@ final class RemoteConnectionRecovery {
     private(set) var lastTerminalTrigger: RemoteConnectionRecoveryTrigger?
     private var automaticAttempts: [TimeInterval] = []
     private var lastVoiceKeyAttemptAt: TimeInterval?
+    private var lastHIDConnectedAttemptAt: TimeInterval?
     private var readyAt: TimeInterval?
     private var lastManualCompletion: TimeInterval?
     private(set) var needsResume = false
@@ -75,6 +99,7 @@ final class RemoteConnectionRecovery {
     ) -> RemoteConnectionRecoveryAdmission {
         guard !isActive else { return .alreadyActive }
         guard status != .ready else { return .ready }
+        let effectiveTrigger: RemoteConnectionRecoveryTrigger
         switch trigger {
         case .automatic:
             // Background recovery only starts from an idle budget. Once the
@@ -83,27 +108,42 @@ final class RemoteConnectionRecovery {
             guard status == .waiting else {
                 return status == .paused ? .paused : .notWaiting
             }
+            effectiveTrigger = .automatic
         case .manual:
             guard lastManualCompletion.map({ now - $0 >= Self.manualCooldown }) ?? true else {
                 return .cooldown
             }
+            effectiveTrigger = .manual
         case .voiceKey:
             guard lastVoiceKeyAttemptAt.map({ now - $0 >= Self.manualCooldown }) ?? true else {
                 return .cooldown
             }
             lastVoiceKeyAttemptAt = now
+            effectiveTrigger = .voiceKey
+        case .hidConnected:
+            if status == .waiting {
+                // A fresh/idle budget keeps its normal 60s / 3-attempt automatic startup window;
+                // one-shot assisted recovery is only needed to wake a paused/exhausted budget.
+                effectiveTrigger = .automatic
+            } else {
+                guard lastHIDConnectedAttemptAt.map({ now - $0 >= Self.manualCooldown }) ?? true else {
+                    return .cooldown
+                }
+                lastHIDConnectedAttemptAt = now
+                effectiveTrigger = .hidConnected
+            }
         case .systemWake:
             // Eligibility is decided by the bridge from "was Ready before
             // suspension" and "this wake already attempted". The failure
             // budget itself must not block a real system wake.
-            break
+            effectiveTrigger = .systemWake
         }
-        activeTrigger = trigger
+        activeTrigger = effectiveTrigger
         lastTerminalTrigger = nil
-        isManual = trigger == .manual
+        isManual = effectiveTrigger == .manual
         attemptCount = 0
         generation &+= 1
-        deadline = now + (trigger.countsAgainstFailureBudget ? Self.automaticWindow : Self.manualWindow)
+        deadline = now + (effectiveTrigger.countsAgainstFailureBudget ? Self.automaticWindow : Self.manualWindow)
         status = .recovering
         return .started
     }
@@ -129,7 +169,7 @@ final class RemoteConnectionRecovery {
             attemptCount += 1
             automaticAttempts.append(now)
             return true
-        case .manual, .systemWake, .voiceKey:
+        case .manual, .systemWake, .voiceKey, .hidConnected:
             // Assisted episodes are one shot. If the one attempt fails, the
             // device stays paused until the next explicit trigger.
             guard attemptCount < 1 else {
@@ -180,11 +220,18 @@ final class RemoteConnectionRecovery {
         if let readyAt, now - readyAt >= Self.stableConnection {
             status = .waiting
             _ = begin(trigger: trigger, at: now)
+        } else if trigger == .automatic, activeTrigger != .automatic {
+            // An assisted connection (.voiceKey / .systemWake / .manual / .hidConnected)
+            // actually reached Ready, proving the remote is present. A subsequent
+            // unexpected drop transitions into a bounded automatic recovery (still
+            // governed by the rolling 6-per-600s failure budget) instead of dying
+            // immediately with zero retries.
+            status = .waiting
+            _ = begin(trigger: .automatic, at: now)
         } else {
             status = .recovering
-            // A brief Ready keeps the existing episode. Assisted episodes still
-            // only get their one attempt; automatic flaps stay charged to the
-            // rolling failure budget.
+            // A brief Ready keeps the existing episode. Automatic flaps stay
+            // charged to the rolling failure budget.
             if trigger != .automatic {
                 activeTrigger = trigger
             }
@@ -235,5 +282,37 @@ final class RemoteConnectionRecovery {
         lastTerminalTrigger = activeTrigger
         status = cancelled ? .cancelled : isManual ? .notFound : .paused
         activeTrigger = nil
+    }
+}
+
+/// Tracks HID transport presence independently of UI button readiness so that:
+/// - `connected_system_actions_may_remain` is still recognized as connected HID transport,
+/// - transient `waiting_for_device` emissions during `startHIDMonitors()` rebuilds do not
+///   masquerade as a fresh physical arrival, and
+/// - only an actual non-connected -> connected arrival earns a `.hidConnected` trigger.
+enum HIDPresenceTransitionPolicy {
+    static func isConnectedStatusKey(_ key: String) -> Bool {
+        key.hasPrefix("button_mapping.status.connected")
+    }
+
+    static func isExplicitDisconnectStatusKey(_ key: String) -> Bool {
+        key == "button_mapping.status.disconnected"
+            || key.hasPrefix("button_mapping.error.")
+            || key.hasPrefix("button_mapping.permission.")
+    }
+
+    static func recoveryTrigger(
+        forStatusKey statusKey: String,
+        profileID: UUID,
+        connectedProfiles: inout Set<UUID>
+    ) -> RemoteConnectionRecoveryTrigger? {
+        if isConnectedStatusKey(statusKey) {
+            let isFreshArrival = connectedProfiles.insert(profileID).inserted
+            return isFreshArrival ? .hidConnected : .automatic
+        }
+        if isExplicitDisconnectStatusKey(statusKey) {
+            connectedProfiles.remove(profileID)
+        }
+        return nil
     }
 }

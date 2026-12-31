@@ -253,4 +253,171 @@ struct RemoteConnectionRecoveryTests {
         #expect(budget.retryDelay(at: 3) == nil)
         #expect(budget.status == .paused)
     }
+
+    @Test func assistedReadyBriefDisconnectTransitionsIntoBoundedAutomaticRecovery() {
+        let budget = RemoteConnectionRecovery()
+        // Exhaust a wake episode first, mirroring overnight wake when remote is asleep.
+        #expect(budget.begin(trigger: .systemWake, at: 0) == .started)
+        #expect(budget.claimAttempt(at: 0))
+        budget.finish(at: 25)
+        #expect(budget.status == .paused)
+
+        // Voice key reconnect succeeds, then BLE drops 6s later (< 30s stableConnection).
+        #expect(budget.begin(trigger: .voiceKey, at: 100) == .started)
+        #expect(budget.claimAttempt(at: 100))
+        #expect(budget.connected(at: 101))
+        #expect(budget.status == .ready)
+
+        budget.disconnected(at: 107)
+        #expect(budget.status == .recovering)
+        #expect(budget.activeTrigger == .automatic)
+        #expect(budget.deadline == 167)
+        #expect(budget.claimAttempt(at: 107))
+        #expect(budget.retryDelay(at: 108) == 3)
+        #expect(budget.claimAttempt(at: 111))
+        #expect(budget.connected(at: 112))
+        #expect(budget.status == .ready)
+    }
+
+    @Test func assistedReadyBriefDisconnectStillRespectsRollingAutomaticFlapLimit() {
+        let budget = RemoteConnectionRecovery()
+        #expect(budget.begin(manual: false, at: 0))
+        for index in 0..<6 {
+            let now = Double(index * 40)
+            #expect(budget.claimAttempt(at: now))
+            budget.connected(at: now + 1)
+            budget.disconnected(at: now + 40)
+        }
+        #expect(!budget.claimAttempt(at: 240))
+        #expect(budget.status == .paused)
+
+        // Even if voiceKey manages to reach Ready briefly inside the same 600s rolling window,
+        // a rapid drop cannot exceed the 6-attempt automatic flap budget.
+        #expect(budget.begin(trigger: .voiceKey, at: 300) == .started)
+        #expect(budget.claimAttempt(at: 300))
+        #expect(budget.connected(at: 301))
+        budget.disconnected(at: 306)
+        #expect(!budget.claimAttempt(at: 306))
+        #expect(budget.status == .paused)
+    }
+
+    @Test func hidConnectedObservationBypassesPausedBudgetWithIndependentCooldown() {
+        let budget = RemoteConnectionRecovery()
+        #expect(budget.begin(trigger: .systemWake, at: 0) == .started)
+        #expect(budget.claimAttempt(at: 0))
+        budget.finish(at: 25)
+        #expect(budget.status == .paused)
+
+        // Fresh HID arrival earns one bounded assisted episode even while paused.
+        #expect(budget.begin(trigger: .hidConnected, at: 100) == .started)
+        #expect(budget.deadline == 130)
+        #expect(budget.claimAttempt(at: 100))
+        #expect(budget.retryDelay(at: 101) == nil)
+        #expect(budget.status == .paused)
+        #expect(budget.lastTerminalTrigger == .hidConnected)
+
+        // Rapid HID re-emission within 5s hits cooldown, while voiceKey remains independent.
+        #expect(budget.begin(trigger: .hidConnected, at: 102) == .cooldown)
+        #expect(budget.begin(trigger: .voiceKey, at: 102) == .started)
+        #expect(budget.claimAttempt(at: 102))
+        budget.finish(at: 103)
+        #expect(budget.begin(trigger: .hidConnected, at: 106) == .started)
+        #expect(budget.claimAttempt(at: 106))
+        #expect(budget.connected(at: 107))
+        #expect(budget.status == .ready)
+    }
+
+    @Test func hidConnectedOnWaitingBudgetKeepsFullAutomaticStartupWindow() {
+        let budget = RemoteConnectionRecovery()
+        #expect(budget.status == .waiting)
+
+        // Normal launch / fresh budget keeps its 60s, 3-attempt automatic window.
+        #expect(budget.begin(trigger: .hidConnected, at: 0) == .started)
+        #expect(budget.activeTrigger == .automatic)
+        #expect(budget.deadline == 60)
+        #expect(budget.claimAttempt(at: 0))
+        #expect(budget.retryDelay(at: 5) == 3)
+        #expect(budget.claimAttempt(at: 8))
+        #expect(budget.retryDelay(at: 13) == 10)
+        #expect(budget.claimAttempt(at: 23))
+        #expect(budget.retryDelay(at: 28) == nil)
+        #expect(budget.status == .paused)
+
+        // Because the waiting startup did not spend the HID cooldown, a later fresh HID arrival
+        // immediately earns one assisted recovery attempt.
+        #expect(budget.begin(trigger: .hidConnected, at: 29) == .started)
+        #expect(budget.activeTrigger == .hidConnected)
+        #expect(budget.deadline == 59)
+    }
+
+    @Test func hidPresenceTransitionPolicyDistinguishesFreshArrivalsFromMonitorRebuilds() {
+        let profileID = UUID()
+        var connected: Set<UUID> = []
+
+        // First connected arrival (even when system actions may remain) is a fresh HID arrival.
+        #expect(
+            HIDPresenceTransitionPolicy.recoveryTrigger(
+                forStatusKey: "button_mapping.status.connected_system_actions_may_remain",
+                profileID: profileID,
+                connectedProfiles: &connected
+            ) == .hidConnected
+        )
+
+        // Duplicate connected emission stays automatic.
+        #expect(
+            HIDPresenceTransitionPolicy.recoveryTrigger(
+                forStatusKey: "button_mapping.status.connected_fallback",
+                profileID: profileID,
+                connectedProfiles: &connected
+            ) == .automatic
+        )
+
+        // Transient waiting_for_device from startHIDMonitors() rebuild does not clear presence.
+        #expect(
+            HIDPresenceTransitionPolicy.recoveryTrigger(
+                forStatusKey: "button_mapping.status.waiting_for_device",
+                profileID: profileID,
+                connectedProfiles: &connected
+            ) == nil
+        )
+        #expect(
+            HIDPresenceTransitionPolicy.recoveryTrigger(
+                forStatusKey: "button_mapping.status.connected",
+                profileID: profileID,
+                connectedProfiles: &connected
+            ) == .automatic
+        )
+
+        // Explicit HID disconnect clears presence so the next hardware arrival triggers .hidConnected.
+        #expect(
+            HIDPresenceTransitionPolicy.recoveryTrigger(
+                forStatusKey: "button_mapping.status.disconnected",
+                profileID: profileID,
+                connectedProfiles: &connected
+            ) == nil
+        )
+        #expect(
+            HIDPresenceTransitionPolicy.recoveryTrigger(
+                forStatusKey: "button_mapping.status.connected_fallback",
+                profileID: profileID,
+                connectedProfiles: &connected
+            ) == .hidConnected
+        )
+    }
+
+    @Test func deferredRecoveryTriggerPreservesAssistedIntentAcrossSystemSuspension() {
+        var deferred: RemoteConnectionRecoveryTrigger?
+        deferred = RemoteConnectionRecoveryTrigger.mergedDeferred(existing: deferred, incoming: .hidConnected)
+        #expect(deferred == .hidConnected)
+        // Overlapping automatic resume cannot downgrade a deferred HID arrival.
+        deferred = RemoteConnectionRecoveryTrigger.mergedDeferred(existing: deferred, incoming: .automatic)
+        #expect(deferred == .hidConnected)
+        // Explicit user voiceKey / manual still upgrades priority.
+        deferred = RemoteConnectionRecoveryTrigger.mergedDeferred(existing: deferred, incoming: .voiceKey)
+        #expect(deferred == .voiceKey)
+        deferred = RemoteConnectionRecoveryTrigger.mergedDeferred(existing: deferred, incoming: .manual)
+        #expect(deferred == .manual)
+        deferred = RemoteConnectionRecoveryTrigger.mergedDeferred(existing: deferred, incoming: .hidConnected)
+        #expect(deferred == .manual)
+    }
 }

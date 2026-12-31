@@ -201,6 +201,20 @@ struct BluetoothLifecycleTests {
         #expect(source.contains("VOICE KEY reconnect_requested reason=voice_link_down"))
     }
 
+    @Test func hidArrivalTriggersAssistedRecoveryWithoutBypassingDuplicateConnectedRefreshes() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/BridgeAppModel.swift"),
+            encoding: .utf8
+        )
+
+        #expect(source.contains("HIDPresenceTransitionPolicy.recoveryTrigger("))
+        #expect(source.contains("bridge.reconnectNow(trigger: .hidConnected)"))
+    }
+
     @Test func everyBridgeFirstReadyReappliesHIDMappingsButDuplicateReadyDoesNot() {
         #expect(BridgeAppModel.shouldReapplyHIDSettings(
             previousState: nil,
